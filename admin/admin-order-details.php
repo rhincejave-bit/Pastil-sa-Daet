@@ -6,6 +6,7 @@ if (session_status() === PHP_SESSION_NONE) {
 
 require_once __DIR__ . '/../db/pastil_db.php';
 require_once __DIR__ . '/../include/auth.php';
+require_once __DIR__ . '/../include/csrf.php';
 
 $active_page = 'admin-orders.php';
 
@@ -55,6 +56,11 @@ if ($id) {
 }
 
 if ($order && $_SERVER['REQUEST_METHOD'] === 'POST') {
+    if (!csrf_validate()) {
+        http_response_code(403);
+        exit('Invalid or missing CSRF token.');
+    }
+
     $action  = $_POST['action'] ?? '';
     $current = $order['status'];
     $new     = null;
@@ -155,6 +161,7 @@ $current_index = $order ? array_search($order['status'], $step_keys, true) : fal
                     <?php if (in_array($order['status'], ['new', 'preparing', 'ready'], true)): ?>
                         <form method="post" class="m-0" onsubmit="return confirm('Cancel this order?');">
                             <input type="hidden" name="action" value="cancel">
+                            <?= csrf_field() ?>
                             <button type="submit" class="btn-outline-pill btn-pill-md">Cancel order</button>
                         </form>
                     <?php endif; ?>
@@ -162,6 +169,7 @@ $current_index = $order ? array_search($order['status'], $step_keys, true) : fal
                     <?php if (isset($next_status[$order['status']])): ?>
                         <form method="post" class="m-0">
                             <input type="hidden" name="action" value="advance">
+                            <?= csrf_field() ?>
                             <button type="submit" class="btn-gradient-lime btn-pill-md">
                                 <?= htmlspecialchars($next_label[$order['status']]) ?>
                             </button>

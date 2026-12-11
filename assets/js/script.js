@@ -93,16 +93,51 @@ passwordToggles.forEach((toggle) => {
     });
 });
 
+// --- CSRF Protection ---
+
+let csrfToken = null;
+async function fetchCsrfToken() {
+    try {
+        const response = await fetch("../csrf-token.php", { cache: "no-store", credentials: "same-origin" });
+        if (response.ok) {
+            const data = await response.json();
+            csrfToken = data.csrf_token || null;
+            return csrfToken;
+        }
+    } catch (e) {}
+    return null;
+}
+
+// Initialize CSRF token
+fetchCsrfToken().then(token => {
+    if (token) {
+        window.csrfToken = token;
+    }
+});
+
 // --- Customer accounts ---
 
 const AUTH_URL = "../include/customer-auth.php";
 
 async function sendAuth(data) {
-    const response = await fetch(AUTH_URL, {
+    if (!csrfToken) {
+        await fetchCsrfToken();
+    }
+    const post = (token) => fetch(AUTH_URL, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(data)
+        credentials: "same-origin",
+        body: JSON.stringify({ ...data, csrf_token: token })
     });
+    let response = await post(csrfToken);
+    if (response.status === 403) {
+        // Stale/missing token (e.g. cached old page, session rotated): fetch a
+        // fresh token for this session and resend once before giving up.
+        const fresh = await fetchCsrfToken();
+        if (fresh) {
+            response = await post(fresh);
+        }
+    }
     return response.json();
 }
 
@@ -323,7 +358,7 @@ updateService();
 
 // --- Place Order ---
 
-document.querySelector(".place-order-btn")?.addEventListener("click", (event) => {
+document.querySelector(".place-order-btn")?.addEventListener("click", async (event) => {
     const orderButton = event.currentTarget;
     if (cart.length === 0) {
         alert("Your order is empty.");
@@ -349,25 +384,108 @@ document.querySelector(".place-order-btn")?.addEventListener("click", (event) =>
 
     orderButton.disabled = true;
 
-    fetch("../include/place_order.php", {
+    if (!csrfToken) {
+        await fetchCsrfToken();
+    }
+
+    const placeOrder = async () => {
+        const formData = {
+            items: cart,
+            name,
+            mobile,
+            pickup_time: pickupTime,
+            service,
+            guests,
+            csrf_token: csrfToken
+        };
+
+        let res = await fetch("../include/place_order.php", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(formData)
+        });
+
+        // Refresh CSRF token on 403 and retry once (fresh token this time)
+        if (res.status === 403) {
+            formData.csrf_token = await fetchCsrfToken();
+            res = await fetch("../include/place_order.php", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify(formData)
+            });
+        }
+
+        const data = await res.json();
+
+        if (data.success) {
+            cart = [];
+            renderOrder();
+            window.lastOrderId = data.order_number || data.id || data.redirect || null;
+            window.location.href = data.redirect || "order-placed.php";
+        } else {
+            alert(data.message || "Something went wrong.");
+        }
+    };
+
+    // Poll order status after placement
+    const orderStatusPoll = setInterval(async () => {
+        if (!window.lastOrderId) return;
+        try {
+            const res = await fetch(`../include/order-status.php?order_id=${window.lastOrderId}`, {
+                cache: "no-store"
+            });
+            const data = await res.json();
+            if (data.status) {
+                const statusEl = document.querySelector(`[data-order-id="${window.lastOrderId}"] .order-status`);
+                if (statusEl) statusEl.textContent = data.status;
+
+                if (data.status === 'Completed' || data.status === 'Customer Cancelled' || data.status === 'Expired' || data.status === 'No-Show' || data.status === 'Confirmed') {
+                    clearInterval(orderStatusPoll);
+                }
+            }
+        } catch (e) {}
+    }, 3000);
+
+    setTimeout(() => clearInterval(orderStatusPoll), 300000); // stop after 5 min
+
+    placeOrder();
+});
+
+// --- Admin: Update order status ---
+
+// Admin order status update function
+window.updateOrderStatus = async function(orderId, newStatus) {
+    if (!confirm(`Update order ${orderId} status to "${newStatus}"?`)) return;
+
+    if (!csrfToken) {
+        await fetchCsrfToken();
+    }
+
+    const postStatus = (token) => fetch("../include/admin-order-status.php", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ items: cart, name, mobile, pickup_time: pickupTime, service, guests })
-    })   
-    .then(res => res.json())
+        credentials: "same-origin",
+        body: JSON.stringify({
+            order_id: orderId,
+            status: newStatus,
+            csrf_token: token || ''
+        })
+    });
+
+    let response = await postStatus(csrfToken);
+    if (response.status === 403) {
+        response = await postStatus(await fetchCsrfToken());
+    }
+    return response.json()
     .then(data => {
         if (data.success) {
-        cart = [];
-        renderOrder();
-        window.location.href = data.redirect || "order-placed.php";
-        return;
+            alert(`Order ${orderId} status updated to ${newStatus}.`);
         } else {
-        alert(data.message || "Something went wrong.");
+            alert(data.message || "Failed to update status.");
         }
     })
-    .catch(() => alert("Network error. Try again."))
-    .finally(() => { orderButton.disabled = false; });
-});
+    .catch(() => alert("Network error. Try again."));
+};
 
 // --- My Orders status filter ---
 

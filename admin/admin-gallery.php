@@ -6,6 +6,7 @@ if (session_status() === PHP_SESSION_NONE) {
 
 require_once __DIR__ . '/../db/pastil_db.php';
 require_once __DIR__ . '/../include/auth.php';
+require_once __DIR__ . '/../include/csrf.php';
 
 $active_page = 'admin-gallery.php';
 
@@ -24,6 +25,13 @@ $pdo->exec("
 $photo_categories = ['Food', 'Daily bundle', 'The shop', 'Customers'];
 
 $flash = '';
+
+if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+    if (!csrf_validate()) {
+        http_response_code(403);
+        exit('Invalid or missing CSRF token.');
+    }
+}
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['toggle_id'])) {
     $tid = (int)$_POST['toggle_id'];
@@ -203,6 +211,7 @@ $total = (int)$pdo->query('SELECT COUNT(*) FROM gallery')->fetchColumn();
                         </div>
 
                         <form method="POST" class="d-flex align-items-center justify-content-between mb-3">
+                            <?= csrf_field() ?>
                             <input type="hidden" name="toggle_id" value="<?= (int)$photo['id'] ?>">
                             <span class="toggle-label">Show on website</span>
                             <label class="switch">
@@ -283,6 +292,7 @@ $total = (int)$pdo->query('SELECT COUNT(*) FROM gallery')->fetchColumn();
                 </div>
                 <div class="modal-footer border-0 pt-0 gap-2">
                     <button type="button" class="btn-outline-pill btn-pill-sm" data-bs-dismiss="modal">Cancel</button>
+                    <?= csrf_field() ?>
                     <button type="submit" name="upload_photo" class="btn-brand-red btn-gradient-red">Upload</button>
                 </div>
             </form>
@@ -294,6 +304,7 @@ $total = (int)$pdo->query('SELECT COUNT(*) FROM gallery')->fetchColumn();
     <div class="modal-dialog modal-dialog-centered">
         <div class="modal-content rounded-4 border-0 modal-soft">
             <form method="POST">
+                <?= csrf_field() ?>
                 <input type="hidden" name="edit_id" id="editId">
                 <div class="modal-header border-0 pb-0">
                     <h5 class="modal-title panel-title">Edit photo</h5>
@@ -323,6 +334,7 @@ $total = (int)$pdo->query('SELECT COUNT(*) FROM gallery')->fetchColumn();
 </div>
 
 <form method="POST" id="deleteForm" class="d-none">
+                <?= csrf_field() ?>
     <input type="hidden" name="delete_id" id="deleteId">
 </form>
 

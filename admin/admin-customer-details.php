@@ -6,6 +6,7 @@ if (session_status() === PHP_SESSION_NONE) {
 
 require_once __DIR__ . '/../db/pastil_db.php';
 require_once __DIR__ . '/../include/auth.php';
+require_once __DIR__ . '/../include/csrf.php';
 
 $active_page = 'admin-customers.php';
 
@@ -86,6 +87,10 @@ $msgs = $stmt->fetchAll();
 $send_success = false;
 $send_error   = '';
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['send_message'])) {
+    if (!csrf_validate()) {
+        http_response_code(403);
+        exit('Invalid or missing CSRF token.');
+    }
     $reply_text = trim($_POST['reply_text'] ?? '');
     if ($reply_text && $customer['email']) {
         $send_success = true;
@@ -246,6 +251,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['send_message'])) {
     <div class="modal-dialog modal-dialog-centered">
         <div class="modal-content rounded-4 border-0 modal-soft">
             <form method="POST">
+                <?= csrf_field() ?>
                 <div class="modal-header border-0 pb-0">
                     <h5 class="modal-title panel-title" id="sendMsgLabel">Send message to <?= htmlspecialchars($name) ?></h5>
                     <button type="button" class="btn-close" data-bs-dismiss="modal"></button>

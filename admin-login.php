@@ -1,12 +1,34 @@
 <?php
 if (session_status() === PHP_SESSION_NONE) session_start();
+require_once __DIR__ . '/../include/csrf.php';
 if (!empty($_SESSION['admin_logged_in'])) {
-    header("Location: admin/admin-dashboard.php"); 
+    header("Location: admin/admin-dashboard.php");
     exit;
+}
+
+// Rate limiting: track failed admin attempts per IP
+$ip = $_SERVER['REMOTE_ADDR'] ?? 'unknown';
+$now = date('Y-m-d H:i:s');
+
+$stmt = $pdo->prepare(
+    'SELECT COUNT(*) as cnt FROM admin_audit_log
+     WHERE user_type = ? AND user_id = ? AND created_at > ? AND metadata LIKE ?'
+);
+$likePattern = "%ip:%$ip%";
+$stmt->execute(['admin', $ip, $now, $likePattern]);
+$failCount = (int)$stmt->fetch()['cnt'];
+
+if ($failCount >= 10) {
+    http_response_code(429);
+    exit('Too many attempts. Please wait 30 seconds before trying again.');
 }
 
 $error = '';
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+    if (!csrf_validate()) {
+        http_response_code(403);
+        exit('Invalid or missing CSRF token.');
+    }
     $user = $_POST['username'] ?? '';
     $pass = $_POST['password'] ?? '';
     $user = is_string($user) ? trim($user) : '';
@@ -23,11 +45,18 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
         $password_ok = password_verify($pass, $admin['password_hash']);
         if (hash_equals($admin['username'], $user) && $password_ok) {
+            // Log successful login
+            $pdo->prepare('INSERT INTO admin_audit_log (user_type, user_id, action, metadata, created_at) VALUES (?, ?, ?, ?, ?)')
+                ->execute(['admin', 0, 'login_success', 'identity:admin', $now]);
             session_regenerate_id(true);
             $_SESSION['admin_logged_in'] = true;
             $_SESSION['admin_username']  = $user;
             header("Location: admin/admin-dashboard.php"); exit;
         }
+        // Log failed attempt
+        $pdo->prepare('INSERT INTO admin_audit_log (user_type, user_id, action, metadata, created_at) VALUES (?, ?, ?, ?, ?)')
+            ->execute(['admin', 0, 'login_failed', 'identity:admin', $now]);
+
         $error = "Invalid username or password. Please try again.";
     }
 }
@@ -70,6 +99,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         <?php endif; ?>
 
         <form action="admin-login.php" method="POST">
+                <?= csrf_field() ?>
 
             <div class="mb-3 email-field">
                 <label for="username" class="form-label login-label"><b>Email</b></label>

@@ -6,6 +6,7 @@ if (session_status() === PHP_SESSION_NONE) {
 
 require_once __DIR__ . '/../db/pastil_db.php';
 require_once __DIR__ . '/../include/auth.php';
+require_once __DIR__ . '/../include/csrf.php';
 
 $active_page = 'admin-products.php';
 
@@ -13,6 +14,11 @@ $categories = $pdo->query('SELECT id, name FROM categories ORDER BY display_orde
 
 $success_msg = '';
 $error_msg   = '';
+
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && !csrf_validate()) {
+    http_response_code(403);
+    exit('Invalid or missing CSRF token.');
+}
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['add_product'])) {
     $name     = trim($_POST['product_name'] ?? '');
@@ -197,6 +203,7 @@ $products = $pdo->query("
                             <td>
                                 <form method="POST" class="d-inline">
                                     <input type="hidden" name="toggle_id" value="<?= (int)$prod['id'] ?>">
+                                    <?= csrf_field() ?>
                                     <label class="switch">
                                         <input type="checkbox" <?= $prod['is_available'] ? 'checked' : '' ?> onchange="this.closest('form').submit()">
                                         <span class="slider"></span>
@@ -218,6 +225,7 @@ $products = $pdo->query("
             <section class="admin-card" aria-labelledby="addTitle">
                 <h2 class="panel-title mb-3" id="addTitle">Add new product</h2>
                 <form method="POST" enctype="multipart/form-data" id="addForm">
+                    <?= csrf_field() ?>
                 <div>
                     <div class="row g-3">
                         <div class="col-12">

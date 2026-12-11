@@ -6,6 +6,7 @@ if (session_status() === PHP_SESSION_NONE) {
 
 require_once __DIR__ . '/../db/pastil_db.php';
 require_once __DIR__ . '/../include/auth.php';
+require_once __DIR__ . '/../include/csrf.php';
 
 $active_page = 'admin-products.php';
 
@@ -23,6 +24,11 @@ $categories = $pdo->query('SELECT id, name FROM categories ORDER BY display_orde
 $error_msg  = '';
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+    if (!csrf_validate()) {
+        http_response_code(403);
+        exit('Invalid or missing CSRF token.');
+    }
+
     $name   = trim($_POST['name'] ?? '');
     $cat_id = (int)($_POST['category_id'] ?? 0);
     $price  = (float)($_POST['price'] ?? 0);
@@ -117,6 +123,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         <?php endif; ?>
 
         <form method="POST" enctype="multipart/form-data" class="admin-card edit-card">
+            <?= csrf_field() ?>
             <div class="row g-3">
                 <div class="col-12 col-md-4">
                     <div class="form-label fw-semibold label-sm">Product photo</div>
@@ -200,6 +207,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         <form method="POST" action="admin-products.php" id="deleteForm"
               onsubmit="return confirm('Delete this product? This cannot be undone.')">
             <input type="hidden" name="delete_id" value="<?= (int)$product['id'] ?>">
+            <?= csrf_field() ?>
         </form>
     </main>
 </div>

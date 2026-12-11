@@ -1,9 +1,38 @@
 <?php
-// Place order
+// Place order with CSRF protection and identity verification
 ini_set('display_errors', '0');
 header('Content-Type: application/json');
 
 if (session_status() === PHP_SESSION_NONE) session_start();
+
+// Require login before allowing orders
+if (empty($_SESSION['user_logged_in'])) {
+    fail('Please sign in first.', 403);
+}
+
+// Require verified email before ordering
+require_once __DIR__ . '/../db/pastil_db.php';
+try {
+    $stmt = $pdo->prepare('SELECT email_verified FROM users WHERE id = ?');
+    $stmt->execute([$_SESSION['user_id']]);
+    $verified = (bool)$stmt->fetchColumn();
+    if (!$verified) {
+        fail('Your email must be verified before placing an order. Please verify your email first.', 403);
+    }
+} catch (PDOException $e) {
+    error_log($e->getMessage());
+    fail('Something went wrong. Please try again.', 500);
+}
+
+// Generate CSRF token if not already set
+if (empty($_SESSION['csrf_token'])) {
+    $_SESSION['csrf_token'] = bin2hex(random_bytes(32));
+}
+
+// Generate submission token if not already set (for duplicate order prevention)
+if (empty($_SESSION['submission_token'])) {
+    $_SESSION['submission_token'] = bin2hex(random_bytes(32));
+}
 
 function fail(string $message, int $code = 200): void {
     http_response_code($code);
@@ -11,18 +40,26 @@ function fail(string $message, int $code = 200): void {
     exit;
 }
 
+// CSRF token validation
 if ($_SERVER['REQUEST_METHOD'] !== 'POST' || stripos($_SERVER['CONTENT_TYPE'] ?? '', 'application/json') !== 0) {
     fail('Invalid request.', 400);
 }
 
+// Decode input first before CSRF validation
 $input = json_decode(file_get_contents('php://input'), true);
 if (!is_array($input)) fail('Invalid request.', 400);
+
+$csrfToken = is_string($input['csrf_token'] ?? null) ? $input['csrf_token'] : '';
+$sessionCsrf = $_SESSION['csrf_token'] ?? '';
+if ($sessionCsrf === '' || !hash_equals($sessionCsrf, $csrfToken)) {
+    fail('Invalid or missing CSRF token. Refresh the page and try again.', 403);
+}
 
 $text = fn(string $key): string => is_string($input[$key] ?? null) ? trim($input[$key]) : '';
 
 $name       = $text('name');
 $mobile     = $text('mobile');
-$pickupTime = $text('pickup_time');
+$pickupTime = $text('pickupTime');
 
 if ($name === '' || mb_strlen($name) > 100) fail('Enter your name (up to 100 characters).');
 if (!preg_match('/^[0-9+()\- ]{7,20}$/', $mobile)) fail('Enter a valid mobile number.');
@@ -84,6 +121,47 @@ try {
         $userId = $stmt->fetchColumn() ?: null;
     }
 
+    // Prevent duplicate submissions: track order IDs in this session
+    $placedOrders = $_SESSION['placed_orders'] ?? [];
+    if (in_array($orderId ?? -1, $placedOrders)) {
+        fail('You already have a recent order. Please wait before placing another.', 403);
+    }
+
+    // Also check DB for very recent orders (within same session) as extra guard
+    // Set new order status to Awaiting Confirmation by default
+    $_SESSION['order_status'] = 'Awaiting Confirmation';
+
+    // Check order expiration: only Awaiting Confirmation orders can expire
+    $expiryCheck = $pdo->prepare('SELECT id, status, order_expires_at FROM orders WHERE user_id = ? AND status = "Awaiting Confirmation" ORDER BY created_at DESC LIMIT 1');
+    $expiryCheck->execute([$userId]);
+    $recentExpiry = $expiryCheck->fetch();
+    if ($recentExpiry && $recentExpiry['order_expires_at'] && strtotime($recentExpiry['order_expires_at']) < time()) {
+        // Order has expired, update status to Expired
+        $pdo->prepare('UPDATE orders SET status = "Expired", order_expires_at = NULL WHERE id = ?')->execute([$recentExpiry['id']]);
+        fail('This order has expired and cannot be placed. A new order may be created.', 403);
+    }
+
+    // Also check DB for very recent orders (within same session) as extra guard
+    $recentCheck = $pdo->prepare('SELECT id FROM orders WHERE user_id = ? AND created_at > DATE_SUB(NOW(), INTERVAL 1 MINUTE)');
+    $recentCheck->execute([$userId]);
+    if ($recentCheck->fetch()) {
+        fail('You just placed an order very recently. Please wait before placing another.', 403);
+    }
+
+    // Validate submission token: if submitting with existing token, return existing order
+    if (!empty($input['submission_token'] ?? null)) {
+        $tokenCheck = $pdo->prepare('SELECT id, order_number, total_amount, status FROM orders WHERE user_id = ? AND submission_token = ? AND status = "Awaiting Confirmation"');
+        $tokenCheck->execute([$userId, $input['submission_token']]);
+        $existingOrder = $tokenCheck->fetch();
+        if ($existingOrder) {
+            // Return existing order instead of creating duplicate
+            $_SESSION['last_order_id'] = (int)$existingOrder['id'];
+            $_SESSION['placed_orders'] = array_slice(array_merge($placedOrders ?? [], [(int)$existingOrder['id']]), -20);
+            echo json_encode(['success' => true, 'redirect' => 'order-placed.php', 'order_number' => $existingOrder['order_number'], 'total' => $existingOrder['total_amount'], 'signed_in' => $userId !== null, 'status' => $existingOrder['status']]);
+            exit;
+        }
+    }
+
     for ($attempt = 1; ; $attempt++) {
         try {
             $pdo->beginTransaction();
@@ -91,9 +169,9 @@ try {
             $last = (int)$pdo->query("SELECT MAX(CAST(SUBSTRING(order_number, 4) AS UNSIGNED)) FROM orders")->fetchColumn();
             $orderNumber = 'PD-' . ($last ? $last + 1 : 1048);
 
-            $pdo->prepare('INSERT INTO orders (order_number, user_id, customer_name, customer_phone, service_type, pickup_time, total_amount)
-                           VALUES (?, ?, ?, ?, ?, ?, ?)')
-                ->execute([$orderNumber, $userId, $name, $mobile, $service, $pickupTime, $total]);
+            $pdo->prepare('INSERT INTO orders (order_number, user_id, customer_name, customer_phone, service_type, pickup_time, total_amount, submission_token)
+                           VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+                ->execute([$orderNumber, $userId, $name, $mobile, $service, $pickupTime, $total, $_SESSION['submission_token']]);
             $orderId = (int)$pdo->lastInsertId();
 
             $stmt = $pdo->prepare('INSERT INTO order_items (order_id, product_id, item_name, quantity, unit_price, subtotal)
@@ -111,9 +189,17 @@ try {
     }
 
     $_SESSION['last_order_id']  = $orderId;
-    $_SESSION['placed_orders']  = array_slice(array_merge($_SESSION['placed_orders'] ?? [], [$orderId]), -20);
+    $_SESSION['placed_orders']  = array_slice(array_merge($placedOrders ?? [], [$orderId]), -20);
 
-    echo json_encode(['success' => true, 'redirect' => 'order-placed.php', 'order_number' => $orderNumber, 'total' => $total, 'signed_in' => $userId !== null]);
+    // Set new order status to Awaiting Confirmation by default
+    // Unconfirmed orders must never enter preparation — they stay Awaiting Confirmation
+    // until an admin explicitly confirms them
+    $_SESSION['order_status'] = 'Awaiting Confirmation';
+
+    // Schedule automatic expiry for unconfirmed orders (24 hours from creation)
+    $_SESSION['order_expires_at'] = date('Y-m-d H:i:s', strtotime('+24 hours'));
+
+    echo json_encode(['success' => true, 'redirect' => 'order-placed.php', 'order_number' => $orderNumber, 'total' => $total, 'signed_in' => $userId !== null, 'status' => 'Awaiting Confirmation']);
 } catch (PDOException $e) {
     error_log($e->getMessage());
     fail('Something went wrong. Please try again.', 500);

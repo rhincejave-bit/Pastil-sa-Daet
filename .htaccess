@@ -1,1 +1,7 @@
 AddType application/x-httpd-php .html
+
+# Prevent browsers from serving a stale script.js after updates (a cached
+# pre-CSRF script.js never sends a token, which broke registration).
+<FilesMatch "\.js$">
+    Header set Cache-Control "no-cache, must-revalidate"
+</FilesMatch>

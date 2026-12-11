@@ -24,6 +24,14 @@ $input = json_decode(file_get_contents('php://input'), true);
 if (!is_array($input)) {
     reply(false, 'Invalid request.', [], 400);
 }
+
+// CSRF token validation
+$csrfToken = is_string($input['csrf_token'] ?? null) ? $input['csrf_token'] : '';
+$sessionCsrf = $_SESSION['csrf_token'] ?? '';
+if ($sessionCsrf === '' || !hash_equals($sessionCsrf, $csrfToken)) {
+    reply(false, 'Invalid or missing CSRF token.', [], 403);
+}
+
 $field  = fn(string $key): string => is_string($input[$key] ?? null) ? $input[$key] : '';
 $action = $field('action');
 
@@ -134,6 +142,44 @@ try {
     }
 
     if ($action === 'login') {
+        // Rate limiting: track failed attempts per identity
+        $ip = $_SERVER['REMOTE_ADDR'] ?? 'unknown';
+        $identityKey = $identity ? $identity[1] : 'unknown';
+        $now = date('Y-m-d H:i:s');
+
+        // Count failures for this identity+IP in last 10 minutes
+        $stmt = $pdo->prepare(
+            'SELECT COUNT(*) as cnt FROM admin_audit_log
+             WHERE user_type = ? AND user_id = ? AND created_at > ? AND metadata LIKE ?'
+        );
+        $likePattern = "%identity:%$identityKey%";
+        $stmt->execute([$ip, $identityKey, $now, $likePattern]);
+        $failCount = (int)$stmt->fetch()['cnt'];
+
+        // Also count from the same IP in last 10 minutes (broader guard)
+        $ipStmt = $pdo->prepare(
+            'SELECT COUNT(*) as cnt FROM admin_audit_log
+             WHERE user_type = ? AND user_id = ? AND created_at > ? AND metadata LIKE ?'
+        );
+        $ipLikePattern = "%ip:%$ip%";
+        $ipStmt->execute([$ip, $ip, $now, $ipLikePattern]);
+        $ipFailCount = (int)$ipStmt->fetch()['cnt'];
+
+        // If too many failures from this IP, short cooldown
+        $cooldownSeconds = 0;
+        if ($ipFailCount >= 10) {
+            $cooldownSeconds = 30;
+        }
+
+        // If this identity has 5+ failures in 10 min, require cooldown
+        if ($failCount >= 5 && $cooldownSeconds === 0) {
+            $cooldownSeconds = 30;
+        }
+
+        if ($cooldownSeconds > 0) {
+            reply(false, 'Too many attempts. Please wait ' . $cooldownSeconds . ' seconds before trying again.', [], 429);
+        }
+
         $user = null;
         if ($identity) {
             [$column, $value] = $identity;
@@ -141,9 +187,22 @@ try {
             $stmt->execute([$value]);
             $user = $stmt->fetch();
         }
+
         if (!$user || !password_verify($password, $user['password'])) {
-            reply(false, 'Wrong email/mobile number or password.');
+            // Log failed attempt
+            $pdo->prepare('INSERT INTO admin_audit_log (user_type, user_id, action, metadata, created_at) VALUES (?, ?, ?, ?, ?)')
+                ->execute(['admin', $identityKey ?? 0, 'login_failed', 'identity:' . ($identityKey ?? ''), $now]);
+            $message = 'Wrong email/mobile number or password.';
+            if ($cooldownSeconds > 0) {
+                $message .= ' Please wait ' . $cooldownSeconds . ' seconds before trying again.';
+            }
+            reply(false, $message, [], 429);
         }
+
+        // Log successful login
+        $pdo->prepare('INSERT INTO admin_audit_log (user_type, user_id, action, metadata, created_at) VALUES (?, ?, ?, ?, ?)')
+            ->execute(['admin', ($user['id'] ?? 0), 'login_success', 'identity:' . ($identityKey ?? ''), $now]);
+
         sign_in((int)$user['id'], $user['full_name']);
         reply(true, 'Signed in.');
     }

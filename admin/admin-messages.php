@@ -6,6 +6,7 @@ if (session_status() === PHP_SESSION_NONE) {
 
 require_once __DIR__ . '/../include/auth.php';
 require_once __DIR__ . '/../db/pastil_db.php';
+require_once __DIR__ . '/../include/csrf.php';
 
 $message_filters = [
     'All'      => '',
@@ -20,6 +21,11 @@ if (!array_key_exists($current, $message_filters)) {
 }
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+    if (!csrf_validate()) {
+        http_response_code(403);
+        exit('Invalid or missing CSRF token.');
+    }
+
     $id     = (int)($_POST['id'] ?? 0);
     $action = $_POST['action'] ?? '';
 
@@ -245,6 +251,7 @@ function message_full_time(int $days, string $created_at): string
                         </button>
 
                         <form method="post" class="m-0">
+                            <?= csrf_field() ?>
                             <input type="hidden" name="id" value="<?= (int)$selected['id'] ?>">
                             <input type="hidden" name="filter" value="<?= htmlspecialchars($current) ?>">
                             <input type="hidden" name="action" value="<?= $selected['is_resolved'] ? 'reopen' : 'resolve' ?>">

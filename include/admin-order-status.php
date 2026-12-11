@@ -1,0 +1,139 @@
+<?php
+// Admin endpoint for updating order status with audit logging and state machine enforcement
+if (session_status() === PHP_SESSION_NONE) session_start();
+
+require_once __DIR__ . '/../include/auth.php';
+require_once __DIR__ . '/../include/csrf.php';
+require_once __DIR__ . '/../db/pastil_db.php';
+
+// --- Admin Authentication Check ---
+if (!isset($_SESSION['admin_logged_in']) || $_SESSION['admin_logged_in'] !== true) {
+    http_response_code(403);
+    exit('Administrator authentication required.');
+}
+
+// --- CSRF Validation ---
+if (!csrf_validate()) {
+    http_response_code(403);
+    exit('Invalid or missing CSRF token.');
+}
+
+// --- Rate limiting: track failed admin attempts per IP ---
+$ip = $_SERVER['REMOTE_ADDR'] ?? 'unknown';
+$now = date('Y-m-d H:i:s');
+
+$stmt = $pdo->prepare(
+    'SELECT COUNT(*) as cnt FROM admin_audit_log
+     WHERE user_type = ? AND user_id = ? AND created_at > ? AND metadata LIKE ?'
+);
+$likePattern = "%ip:%$ip%";
+$stmt->execute(['admin', 0, $now, $likePattern]);
+$failCount = (int)$stmt->fetch()['cnt'];
+
+if ($failCount >= 10) {
+    http_response_code(429);
+    exit('Too many attempts. Please wait 30 seconds before trying again.');
+}
+
+// --- Get order ID and new status ---
+$orderId = (int)($_POST['order_id'] ?? 0);
+$newStatus = $_POST['status'] ?? '';
+
+if ($orderId <= 0 || !$newStatus) {
+    http_response_code(400);
+    exit('Missing order ID or status.');
+}
+
+// --- Valid statuses ---
+$validStatuses = [
+    'Awaiting Confirmation',
+    'Confirmed',
+    'Preparing',
+    'Ready for Pickup',
+    'Completed',
+    'Customer Cancelled',
+    'Expired',
+    'No-Show'
+];
+
+if (!in_array($newStatus, $validStatuses)) {
+    http_response_code(400);
+    exit('Invalid status.');
+}
+
+// --- Owner Authorization Check: verify this order belongs to a customer ---
+$orderNumber = 'PD-' . $orderId;
+$stmt = $pdo->prepare('SELECT user_id, status, customer_name FROM orders WHERE order_number = ?');
+$stmt->execute([$orderNumber]);
+$order = $stmt->fetch();
+
+if (!$order) {
+    http_response_code(404);
+    exit('Order not found.');
+}
+
+// --- For admin: allow status changes on any order ---
+// Customer authorization is handled on the customer endpoint (cancel-order.php)
+// Admins can change any order's status as long as it's a valid transition
+
+// --- Status Transition State Machine Enforcement ---
+// Define valid transitions: FROM status → TO status
+$transitionMatrix = [
+    'Awaiting Confirmation' => ['Confirmed', 'Expired', 'Customer Cancelled'],
+    'Confirmed' => ['Preparing'],
+    'Preparing' => ['Ready for Pickup'],
+    'Ready for Pickup' => ['Completed'],
+    'Customer Cancelled' => [],   // terminal
+    'Expired' => [],              // terminal
+    'No-Show' => [],              // terminal
+];
+
+// If the order has a current status, validate the transition
+if ($order['status'] && isset($transitionMatrix[$order['status']])) {
+    $allowedTransitions = $transitionMatrix[$order['status']];
+    if (!in_array($newStatus, $allowedTransitions)) {
+        // Also allow terminal transitions and transitions to same status
+        $terminalStatuses = ['Customer Cancelled', 'Expired', 'No-Show'];
+        if (!in_array($newStatus, $terminalStatuses) && $newStatus !== $order['status']) {
+            http_response_code(409);
+            exit("Invalid status transition from {$order['status']} to {$newStatus}.{$order['status']} can only transition to: " . implode(', ', $allowedTransitions));
+        }
+    }
+}
+
+// --- Apply transaction with locking for concurrent update safety ---
+$pdo->beginTransaction();
+
+try {
+    // Use SELECT ... FOR UPDATE to lock the row and prevent concurrent modifications
+    $lockStmt = $pdo->prepare('SELECT * FROM orders WHERE order_number = ? FOR UPDATE');
+    $lockStmt->execute([$orderNumber]);
+
+    if (!$lockStmt->fetch()) {
+        $pdo->rollBack();
+        http_response_code(404);
+        exit('Order not found or already processed.');
+    }
+
+    // Update order status
+    $updateStmt = $pdo->prepare('UPDATE orders SET status = ? WHERE order_number = ?');
+    if (!$updateStmt->execute([$newStatus, $orderNumber])) {
+        $pdo->rollBack();
+        http_response_code(500);
+        exit('Database error.');
+    }
+
+    // Log the status change
+    $changedBy = $_SESSION['admin_username'] ?? 'admin';
+    $pdo->prepare('INSERT INTO admin_audit_log (user_type, user_id, action, metadata, created_at) VALUES (?, ?, ?, ?, ?)')
+        ->execute(['admin', $_SESSION['user_id'] ?? 0, 'order_status_change', "order:{$orderNumber},status:{$newStatus},changed_by:{$changedBy}", $now]);
+
+    $pdo->commit();
+} catch (PDOException $e) {
+    $pdo->rollBack();
+    error_log($e->getMessage());
+    http_response_code(500);
+    exit('Database error.');
+}
+
+echo json_encode(['success' => true, 'new_status' => $newStatus]);

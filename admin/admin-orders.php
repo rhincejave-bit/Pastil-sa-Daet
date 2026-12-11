@@ -6,6 +6,7 @@ if (session_status() === PHP_SESSION_NONE) {
 
 require_once __DIR__ . '/../db/pastil_db.php';
 require_once __DIR__ . '/../include/auth.php';
+require_once __DIR__ . '/../include/csrf.php';
 
 $status_map = [
     'new'       => 'New',
@@ -147,6 +148,7 @@ $orders = $visible;
                                 <?php if (in_array($o['status_key'], ['new', 'preparing'], true)): ?>
                                     <form method="post" action="admin-order-details.php?id=<?= $o['db_id'] ?>" class="m-0">
                                         <input type="hidden" name="action" value="advance">
+                                        <?= csrf_field() ?>
                                         <button type="submit" class="btn-table-action is-lime">
                                             <?= $o['status_key'] === 'new' ? 'Accept' : 'Mark ready' ?>
                                         </button>
