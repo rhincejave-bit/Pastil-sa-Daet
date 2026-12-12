@@ -100,7 +100,7 @@
                 <div class="row g-3" id="order-list">
                 <?php foreach ($orders as $order):
                     $status = $order['status'];
-                    $active = in_array($status, ['new', 'preparing', 'ready'], true);
+                    $active = in_array($status, ['new', 'awaiting_confirmation', 'confirmed', 'preparing', 'ready_for_pickup'], true);
                     $order_statuses = for_service($statuses, $order['service_type']);
                     $order_steps    = for_service($steps, $order['service_type']);
                 ?>

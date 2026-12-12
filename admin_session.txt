@@ -1,0 +1,1 @@
+a:2:{s:15:"admin_logged_in";b:1;s:10:"csrf_token";s:10:"test-token";}

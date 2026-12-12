@@ -128,16 +128,16 @@ try {
     }
 
     // Also check DB for very recent orders (within same session) as extra guard
-    // Set new order status to Awaiting Confirmation by default
-    $_SESSION['order_status'] = 'Awaiting Confirmation';
+    // Set new order status to awaiting_confirmation (DB enum value) by default
+    $_SESSION['order_status'] = 'awaiting_confirmation';
 
-    // Check order expiration: only Awaiting Confirmation orders can expire
-    $expiryCheck = $pdo->prepare('SELECT id, status, order_expires_at FROM orders WHERE user_id = ? AND status = "Awaiting Confirmation" ORDER BY created_at DESC LIMIT 1');
+    // Check order expiration: only awaiting_confirmation orders can expire
+    $expiryCheck = $pdo->prepare('SELECT id, status, order_expires_at FROM orders WHERE user_id = ? AND status = "awaiting_confirmation" ORDER BY created_at DESC LIMIT 1');
     $expiryCheck->execute([$userId]);
     $recentExpiry = $expiryCheck->fetch();
     if ($recentExpiry && $recentExpiry['order_expires_at'] && strtotime($recentExpiry['order_expires_at']) < time()) {
-        // Order has expired, update status to Expired
-        $pdo->prepare('UPDATE orders SET status = "Expired", order_expires_at = NULL WHERE id = ?')->execute([$recentExpiry['id']]);
+        // Order has expired, update status to expired
+        $pdo->prepare('UPDATE orders SET status = "expired", order_expires_at = NULL WHERE id = ?')->execute([$recentExpiry['id']]);
         fail('This order has expired and cannot be placed. A new order may be created.', 403);
     }
 
@@ -150,7 +150,7 @@ try {
 
     // Validate submission token: if submitting with existing token, return existing order
     if (!empty($input['submission_token'] ?? null)) {
-        $tokenCheck = $pdo->prepare('SELECT id, order_number, total_amount, status FROM orders WHERE user_id = ? AND submission_token = ? AND status = "Awaiting Confirmation"');
+        $tokenCheck = $pdo->prepare('SELECT id, order_number, total_amount, status FROM orders WHERE user_id = ? AND submission_token = ? AND status = "awaiting_confirmation"');
         $tokenCheck->execute([$userId, $input['submission_token']]);
         $existingOrder = $tokenCheck->fetch();
         if ($existingOrder) {
@@ -169,9 +169,9 @@ try {
             $last = (int)$pdo->query("SELECT MAX(CAST(SUBSTRING(order_number, 4) AS UNSIGNED)) FROM orders")->fetchColumn();
             $orderNumber = 'PD-' . ($last ? $last + 1 : 1048);
 
-            $pdo->prepare('INSERT INTO orders (order_number, user_id, customer_name, customer_phone, service_type, pickup_time, total_amount, submission_token)
-                           VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
-                ->execute([$orderNumber, $userId, $name, $mobile, $service, $pickupTime, $total, $_SESSION['submission_token']]);
+            $pdo->prepare('INSERT INTO orders (order_number, user_id, customer_name, customer_phone, service_type, pickup_time, total_amount, submission_token, order_expires_at)
+                           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
+                ->execute([$orderNumber, $userId, $name, $mobile, $service, $pickupTime, $total, $_SESSION['submission_token'], $_SESSION['order_expires_at'] ?? null]);
             $orderId = (int)$pdo->lastInsertId();
 
             $stmt = $pdo->prepare('INSERT INTO order_items (order_id, product_id, item_name, quantity, unit_price, subtotal)
@@ -191,15 +191,19 @@ try {
     $_SESSION['last_order_id']  = $orderId;
     $_SESSION['placed_orders']  = array_slice(array_merge($placedOrders ?? [], [$orderId]), -20);
 
-    // Set new order status to Awaiting Confirmation by default
-    // Unconfirmed orders must never enter preparation — they stay Awaiting Confirmation
+    // Set new order status to awaiting_confirmation (DB enum value) by default
+    // Unconfirmed orders must never enter preparation — they stay awaiting_confirmation
     // until an admin explicitly confirms them
-    $_SESSION['order_status'] = 'Awaiting Confirmation';
+    $_SESSION['order_status'] = 'awaiting_confirmation';
 
     // Schedule automatic expiry for unconfirmed orders (24 hours from creation)
-    $_SESSION['order_expires_at'] = date('Y-m-d H:i:s', strtotime('+24 hours'));
+    $orderExpiresAt = date('Y-m-d H:i:s', strtotime('+24 hours'));
+    $_SESSION['order_expires_at'] = $orderExpiresAt;
 
-    echo json_encode(['success' => true, 'redirect' => 'order-placed.php', 'order_number' => $orderNumber, 'total' => $total, 'signed_in' => $userId !== null, 'status' => 'Awaiting Confirmation']);
+    // Persist the scheduled expiry on the order we just created
+    $pdo->prepare('UPDATE orders SET order_expires_at = ? WHERE id = ?')->execute([$orderExpiresAt, $orderId]);
+
+    echo json_encode(['success' => true, 'redirect' => 'order-placed.php', 'order_number' => $orderNumber, 'total' => $total, 'signed_in' => $userId !== null, 'status' => 'awaiting_confirmation']);
 } catch (PDOException $e) {
     error_log($e->getMessage());
     fail('Something went wrong. Please try again.', 500);

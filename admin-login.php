@@ -1,6 +1,7 @@
 <?php
 if (session_status() === PHP_SESSION_NONE) session_start();
-require_once __DIR__ . '/../include/csrf.php';
+require_once __DIR__ . '/include/csrf.php';
+require_once __DIR__ . '/db/pastil_db.php';
 if (!empty($_SESSION['admin_logged_in'])) {
     header("Location: admin/admin-dashboard.php");
     exit;

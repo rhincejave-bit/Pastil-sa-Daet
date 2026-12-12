@@ -12,27 +12,60 @@ $active_page = 'admin-orders.php';
 
 $status_map = [
     'new'       => 'New',
+    'awaiting_confirmation' => 'Awaiting Confirmation',
+    'confirmed' => 'Confirmed',
     'preparing' => 'Preparing',
-    'ready'     => 'Ready for pick-up',
+    'ready_for_pickup' => 'Ready for Pickup',
     'completed' => 'Completed',
-    'cancelled' => 'Cancelled',
+    'customer_cancelled' => 'Customer Cancelled',
+    'expired' => 'Expired',
+    'no_show' => 'No-Show',
 ];
 
 $steps = [
     'new'       => 'Order placed',
+    'awaiting_confirmation' => 'Awaiting Confirmation',
+    'confirmed' => 'Confirmed',
     'preparing' => 'Preparing',
-    'ready'     => 'Ready for pick-up',
-    'completed' => 'Picked up',
+    'ready_for_pickup' => 'Ready for Pickup',
+    'completed' => 'Completed',
+    'customer_cancelled' => 'Customer Cancelled',
+    'expired' => 'Expired',
+    'no_show' => 'No-Show',
 ];
 
-$next_status = ['new' => 'preparing',      'preparing' => 'ready',      'ready' => 'completed'];
-$next_label  = ['new' => 'Start preparing', 'preparing' => 'Mark ready', 'ready' => 'Mark picked up'];
-
+$next_status = [
+    'new' => 'awaiting_confirmation',
+    'awaiting_confirmation' => ['confirmed', 'expired', 'customer_cancelled'],
+    'confirmed' => 'preparing',
+    'preparing' => 'ready_for_pickup',
+    'ready_for_pickup' => 'completed',
+    'completed' => null,
+    'customer_cancelled' => null,
+    'expired' => null,
+    'no_show' => null,
+];
+$next_label  = [
+    'new' => 'Start preparation',
+    'awaiting_confirmation' => ['Confirm order', 'Mark expired', 'Mark cancelled'],
+    'confirmed' => 'Start preparing',
+    'preparing' => 'Mark ready for pickup',
+    'ready_for_pickup' => 'Mark picked up',
+    'completed' => null,
+    'customer_cancelled' => null,
+    'expired' => null,
+    'no_show' => null,
+];
 $badge_class = [
     'new'       => 'status-new',
+    'awaiting_confirmation' => 'status-orange',
+    'confirmed' => 'status-blue',
     'preparing' => 'status-lime',
-    'ready'     => 'status-ready',
+    'ready_for_pickup' => 'status-sky',
     'completed' => 'status-completed',
+    'customer_cancelled' => 'status-cancelled',
+    'expired' => 'status-red',
+    'no_show' => 'status-grey',
     'cancelled' => 'status-cancelled',
 ];
 

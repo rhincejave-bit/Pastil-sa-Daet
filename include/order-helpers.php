@@ -1,9 +1,8 @@
 <?php
 // Order helpers
 
-$statuses = ['new' => 'Order placed', 'preparing' => 'Preparing', 'ready' => 'Ready for pick-up',
-             'completed' => 'Completed', 'cancelled' => 'Cancelled'];
-$steps    = ['new' => 'Order placed', 'preparing' => 'Preparing', 'ready' => 'Ready for pick-up', 'completed' => 'Picked up'];
+$statuses = ['new' => 'Order placed', 'awaiting_confirmation' => 'Awaiting Confirmation', 'confirmed' => 'Confirmed', 'preparing' => 'Preparing', 'ready_for_pickup' => 'Ready for Pickup', 'completed' => 'Completed', 'customer_cancelled' => 'Customer Cancelled', 'expired' => 'Expired', 'no_show' => 'No-Show'];
+$steps    = ['new' => 'Order placed', 'awaiting_confirmation' => 'Awaiting Confirmation', 'confirmed' => 'Confirmed', 'preparing' => 'Preparing', 'ready_for_pickup' => 'Ready for Pickup', 'completed' => 'Completed', 'customer_cancelled' => 'Customer Cancelled', 'expired' => 'Expired', 'no_show' => 'No-Show'];
 
 function for_service(array $labels, string $service): array {
     if ($service !== 'dine-in') return $labels;

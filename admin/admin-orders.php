@@ -10,20 +10,28 @@ require_once __DIR__ . '/../include/csrf.php';
 
 $status_map = [
     'new'       => 'New',
+    'awaiting_confirmation' => 'Awaiting Confirmation',
+    'confirmed' => 'Confirmed',
     'preparing' => 'Preparing',
-    'ready'     => 'Ready for pick-up',
+    'ready_for_pickup' => 'Ready for Pickup',
     'completed' => 'Completed',
-    'cancelled' => 'Cancelled',
+    'customer_cancelled' => 'Customer Cancelled',
+    'expired' => 'Expired',
+    'no_show' => 'No-Show',
 ];
 $label_to_db = array_flip($status_map);
 $statuses    = array_merge(['All'], array_values($status_map));
 
 $badge_class = [
     'new'       => 'status-new',
+    'awaiting_confirmation' => 'status-orange',
+    'confirmed' => 'status-blue',
     'preparing' => 'status-lime',
-    'ready'     => 'status-ready',
+    'ready_for_pickup' => 'status-sky',
     'completed' => 'status-completed',
-    'cancelled' => 'status-cancelled',
+    'customer_cancelled' => 'status-cancelled',
+    'expired' => 'status-red',
+    'no_show' => 'status-grey',
 ];
 
 $current = $_GET['status'] ?? 'All';

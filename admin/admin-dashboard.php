@@ -29,7 +29,7 @@ $orders_today = (int)$pdo->query("  SELECT COUNT(*) FROM orders
                                         AND created_at < CURDATE() + INTERVAL 1 DAY
                                 ")->fetchColumn();
 
-$to_prepare = (int)$pdo->query("SELECT COUNT(*) FROM orders WHERE status IN ('new', 'preparing')")->fetchColumn();
+$to_prepare = (int)$pdo->query("SELECT COUNT(*) FROM orders WHERE status IN ('awaiting_confirmation', 'confirmed', 'preparing')")->fetchColumn();
 
 $visitor_row = $pdo->query("    SELECT COUNT(*) AS today,
                                     COALESCE(SUM(prev.visitor_id IS NOT NULL), 0) AS returning_visitors

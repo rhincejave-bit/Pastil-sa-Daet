@@ -128,13 +128,11 @@ INSERT INTO `order_thresholds` (`max_normal_order_total`, `max_medium_risk_total
 --
 CREATE TABLE IF NOT EXISTS `admin_audit_log` (
   `id` int(11) NOT NULL AUTO_INCREMENT,
-  `admin_username` varchar(100) NOT NULL,
+  `user_type` varchar(20) NOT NULL DEFAULT 'admin',
+  `user_id` int(11) NOT NULL DEFAULT 0,
   `action` varchar(100) NOT NULL,
-  `target_type` varchar(50) NOT NULL DEFAULT 'order',
-  `target_id` int(11) DEFAULT NULL,
-  `details` text DEFAULT NULL,
+  `metadata` text DEFAULT NULL,
   `ip_address` varchar(45) DEFAULT NULL,
-  `user_agent` varchar(255) DEFAULT NULL,
   `created_at` timestamp NOT NULL DEFAULT current_timestamp(),
   PRIMARY KEY (`id`),
   KEY `admin_username` (`admin_username`),

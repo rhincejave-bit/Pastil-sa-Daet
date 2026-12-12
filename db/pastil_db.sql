@@ -65,7 +65,7 @@ CREATE TABLE IF NOT EXISTS `orders` (
   `service_type` enum('take-out','dine-in') NOT NULL DEFAULT 'take-out',
   `pickup_time` varchar(50) NOT NULL DEFAULT 'As soon as possible',
   `total_amount` decimal(10,2) NOT NULL DEFAULT 0.00,
-  `status` enum('new','preparing','ready','completed','cancelled') NOT NULL DEFAULT 'new',
+  `status` enum('new','awaiting_confirmation','confirmed','preparing','ready_for_pickup','completed','customer_cancelled','expired','no_show') NOT NULL DEFAULT 'awaiting_confirmation',
   `created_at` timestamp NOT NULL DEFAULT current_timestamp(),
   PRIMARY KEY (`id`),
   UNIQUE KEY `order_number` (`order_number`),

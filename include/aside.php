@@ -4,7 +4,7 @@ $unread_messages = isset($pdo)
     ? (int)$pdo->query('SELECT COUNT(*) FROM messages WHERE is_read = 0')->fetchColumn()
     : 0;
 $open_orders = isset($pdo)
-    ? (int)$pdo->query("SELECT COUNT(*) FROM orders WHERE status IN ('new', 'preparing')")->fetchColumn()
+    ? (int)$pdo->query("SELECT COUNT(*) FROM orders WHERE status IN ('awaiting_confirmation', 'confirmed', 'preparing')")->fetchColumn()
     : 0;
 $nav_counts = ['Orders' => $open_orders, 'Messages' => $unread_messages];
 

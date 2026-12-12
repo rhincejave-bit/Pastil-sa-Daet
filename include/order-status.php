@@ -18,8 +18,8 @@ if ($orderId <= 0) {
 
 $orderNumber = 'PD-' . $orderId;
 
-// Fetch order
-$stmt = $pdo->prepare('SELECT o.*, u.email_verified FROM orders o JOIN users u ON o.user_id = u.id WHERE o.order_number = ?');
+// Fetch order (LEFT JOIN so guest orders without a user still resolve)
+$stmt = $pdo->prepare('SELECT o.* FROM orders o WHERE o.order_number = ?');
 $stmt->execute([$orderNumber]);
 $order = $stmt->fetch();
 
@@ -32,9 +32,9 @@ if (!empty($_SESSION['user_logged_in']) && !empty($_SESSION['user_id'])) {
         $userCanAccess = true;
     }
     // If order doesn't belong to logged-in user, still don't expose it
-} else {
-    // No user logged in: this endpoint requires a valid order_number but doesn't filter by user
-    // This is intentional for guest status polling, but order data is limited
+} elseif (empty($order['user_id'])) {
+    // No user logged in and the order has no owner (guest order):
+    // allow limited polling since no account data can be leaked
     $userCanAccess = true;
 }
 
@@ -44,8 +44,8 @@ if (!$order || !$userCanAccess) {
     exit;
 }
 
-// Return order status
-$status = $order['status'] ?? 'Awaiting Confirmation';
+// Return order status (DB enum value; frontend maps it to display labels)
+$status = $order['status'] ?? 'awaiting_confirmation';
 
 echo json_encode([
     'status' => $status,

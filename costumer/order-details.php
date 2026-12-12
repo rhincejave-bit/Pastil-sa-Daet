@@ -13,7 +13,7 @@
     $statuses  = for_service($statuses, $service);
     $steps     = for_service($steps, $service);
     $status    = $order['status'] ?? '';
-    $active    = in_array($status, ['new', 'preparing', 'ready'], true);
+    $active    = in_array($status, ['new', 'awaiting_confirmation', 'confirmed', 'preparing', 'ready_for_pickup'], true);
     $step_keys = array_keys($steps);
     $now       = array_search($status, $step_keys, true);   // false for cancelled
 ?>

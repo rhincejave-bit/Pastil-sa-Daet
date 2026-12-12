@@ -44,19 +44,33 @@ if ($orderId <= 0 || !$newStatus) {
     exit('Missing order ID or status.');
 }
 
-// --- Valid statuses ---
+// --- Valid statuses (DB enum values) ---
 $validStatuses = [
-    'Awaiting Confirmation',
-    'Confirmed',
-    'Preparing',
-    'Ready for Pickup',
-    'Completed',
-    'Customer Cancelled',
-    'Expired',
-    'No-Show'
+    'new',
+    'awaiting_confirmation',
+    'confirmed',
+    'preparing',
+    'ready_for_pickup',
+    'completed',
+    'customer_cancelled',
+    'expired',
+    'no_show'
 ];
 
-if (!in_array($newStatus, $validStatuses)) {
+// Accept display labels (e.g. "Ready for Pickup") and normalize to DB values
+$labelToDb = [
+    'Awaiting Confirmation' => 'awaiting_confirmation',
+    'Confirmed'             => 'confirmed',
+    'Preparing'             => 'preparing',
+    'Ready for Pickup'      => 'ready_for_pickup',
+    'Completed'             => 'completed',
+    'Customer Cancelled'    => 'customer_cancelled',
+    'Expired'               => 'expired',
+    'No-Show'               => 'no_show',
+];
+$newStatus = $labelToDb[$newStatus] ?? $newStatus;
+
+if (!in_array($newStatus, $validStatuses, true)) {
     http_response_code(400);
     exit('Invalid status.');
 }
@@ -77,24 +91,25 @@ if (!$order) {
 // Admins can change any order's status as long as it's a valid transition
 
 // --- Status Transition State Machine Enforcement ---
-// Define valid transitions: FROM status → TO status
+// Define valid transitions: FROM status → TO status (DB enum values)
 $transitionMatrix = [
-    'Awaiting Confirmation' => ['Confirmed', 'Expired', 'Customer Cancelled'],
-    'Confirmed' => ['Preparing'],
-    'Preparing' => ['Ready for Pickup'],
-    'Ready for Pickup' => ['Completed'],
-    'Customer Cancelled' => [],   // terminal
-    'Expired' => [],              // terminal
-    'No-Show' => [],              // terminal
+    'awaiting_confirmation' => ['confirmed', 'expired', 'customer_cancelled'],
+    'confirmed'             => ['preparing'],
+    'preparing'             => ['ready_for_pickup'],
+    'ready_for_pickup'      => ['completed'],
+    'new'                   => ['awaiting_confirmation', 'confirmed', 'customer_cancelled', 'expired'],
+    'customer_cancelled'    => [],   // terminal
+    'expired'               => [],   // terminal
+    'no_show'               => [],   // terminal
 ];
 
 // If the order has a current status, validate the transition
 if ($order['status'] && isset($transitionMatrix[$order['status']])) {
     $allowedTransitions = $transitionMatrix[$order['status']];
-    if (!in_array($newStatus, $allowedTransitions)) {
+    if (!in_array($newStatus, $allowedTransitions, true)) {
         // Also allow terminal transitions and transitions to same status
-        $terminalStatuses = ['Customer Cancelled', 'Expired', 'No-Show'];
-        if (!in_array($newStatus, $terminalStatuses) && $newStatus !== $order['status']) {
+        $terminalStatuses = ['customer_cancelled', 'expired', 'no_show'];
+        if (!in_array($newStatus, $terminalStatuses, true) && $newStatus !== $order['status']) {
             http_response_code(409);
             exit("Invalid status transition from {$order['status']} to {$newStatus}.{$order['status']} can only transition to: " . implode(', ', $allowedTransitions));
         }

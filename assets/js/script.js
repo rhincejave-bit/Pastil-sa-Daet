@@ -439,7 +439,9 @@ document.querySelector(".place-order-btn")?.addEventListener("click", async (eve
                 const statusEl = document.querySelector(`[data-order-id="${window.lastOrderId}"] .order-status`);
                 if (statusEl) statusEl.textContent = data.status;
 
-                if (data.status === 'Completed' || data.status === 'Customer Cancelled' || data.status === 'Expired' || data.status === 'No-Show' || data.status === 'Confirmed') {
+                // Terminal statuses stop the poll (DB enum values)
+                const terminal = ['completed', 'customer_cancelled', 'expired', 'no_show'];
+                if (terminal.includes(data.status)) {
                     clearInterval(orderStatusPoll);
                 }
             }

@@ -24,7 +24,16 @@ $sql = file_get_contents($sqlFile);
 $statements = array_filter(array_map('trim', preg_split('/;\s*[\r\n]+/', $sql)));
 $failed = 0;
 foreach ($statements as $i => $stmt) {
-    if ($stmt === '' || str_starts_with($stmt, '--')) {
+    // Strip comment-only lines (starting with -- or #) from within each chunk.
+    // Chunks carry the comment lines that precede their statement, so a chunk
+    // must never be skipped just because it starts with a comment - only a
+    // chunk that is entirely comments is empty.
+    $sqlLines = preg_split('/\R/', $stmt);
+    $sqlLines = array_filter($sqlLines, fn($line) => !preg_match('/^\s*(--|#)/', $line));
+    $stmt = trim(implode("\n", $sqlLines));
+
+    // Skip statements that were entirely comments
+    if ($stmt === '') {
         continue;
     }
     try {
