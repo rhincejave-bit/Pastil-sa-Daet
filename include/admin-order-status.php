@@ -36,8 +36,10 @@ if ($failCount >= 10) {
 }
 
 // --- Get order ID and new status ---
-$orderId = (int)($_POST['order_id'] ?? 0);
-$newStatus = $_POST['status'] ?? '';
+$rawBody = file_get_contents('php://input');
+$body = json_decode($rawBody, true) ?? [];
+$orderId = (int)($body['order_id'] ?? 0);
+$newStatus = $body['status'] ?? '';
 
 if ($orderId <= 0 || !$newStatus) {
     http_response_code(400);

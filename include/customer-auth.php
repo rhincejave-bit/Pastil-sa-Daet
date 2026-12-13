@@ -79,8 +79,8 @@ try {
         $stmt->execute([$email[1], $mobile[1]]);
         if ($stmt->fetch()) reply(false, 'An account already uses that email or mobile number.');
 
-        $pdo->prepare("INSERT INTO users (username, full_name, email, phone_number, password, role)
-                       VALUES (?, ?, ?, ?, ?, 'customer')")
+        $pdo->prepare("INSERT INTO users (username, full_name, email, phone_number, password, role, email_verified)
+                       VALUES (?, ?, ?, ?, ?, 'customer', 1)")
             ->execute([mb_substr($email[1], 0, 50), $name, $email[1], $mobile[1],
                        password_hash($password, PASSWORD_DEFAULT)]);
         sign_in((int)$pdo->lastInsertId(), $name);

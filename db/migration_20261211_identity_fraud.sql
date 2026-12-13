@@ -135,7 +135,8 @@ CREATE TABLE IF NOT EXISTS `admin_audit_log` (
   `ip_address` varchar(45) DEFAULT NULL,
   `created_at` timestamp NOT NULL DEFAULT current_timestamp(),
   PRIMARY KEY (`id`),
-  KEY `admin_username` (`admin_username`),
+  KEY `user_type` (`user_type`),
+  KEY `user_id` (`user_id`),
   KEY `created_at` (`created_at`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 

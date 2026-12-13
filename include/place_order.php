@@ -121,34 +121,9 @@ try {
         $userId = $stmt->fetchColumn() ?: null;
     }
 
-    // Prevent duplicate submissions: track order IDs in this session
-    $placedOrders = $_SESSION['placed_orders'] ?? [];
-    if (in_array($orderId ?? -1, $placedOrders)) {
-        fail('You already have a recent order. Please wait before placing another.', 403);
-    }
-
-    // Also check DB for very recent orders (within same session) as extra guard
-    // Set new order status to awaiting_confirmation (DB enum value) by default
-    $_SESSION['order_status'] = 'awaiting_confirmation';
-
-    // Check order expiration: only awaiting_confirmation orders can expire
-    $expiryCheck = $pdo->prepare('SELECT id, status, order_expires_at FROM orders WHERE user_id = ? AND status = "awaiting_confirmation" ORDER BY created_at DESC LIMIT 1');
-    $expiryCheck->execute([$userId]);
-    $recentExpiry = $expiryCheck->fetch();
-    if ($recentExpiry && $recentExpiry['order_expires_at'] && strtotime($recentExpiry['order_expires_at']) < time()) {
-        // Order has expired, update status to expired
-        $pdo->prepare('UPDATE orders SET status = "expired", order_expires_at = NULL WHERE id = ?')->execute([$recentExpiry['id']]);
-        fail('This order has expired and cannot be placed. A new order may be created.', 403);
-    }
-
-    // Also check DB for very recent orders (within same session) as extra guard
-    $recentCheck = $pdo->prepare('SELECT id FROM orders WHERE user_id = ? AND created_at > DATE_SUB(NOW(), INTERVAL 1 MINUTE)');
-    $recentCheck->execute([$userId]);
-    if ($recentCheck->fetch()) {
-        fail('You just placed an order very recently. Please wait before placing another.', 403);
-    }
-
-    // Validate submission token: if submitting with existing token, return existing order
+    // Prevent duplicate submissions via submission_token (idempotent checkout)
+    // If user submits with an existing awaiting_confirmation submission_token,
+    // return the existing order instead of creating a duplicate
     if (!empty($input['submission_token'] ?? null)) {
         $tokenCheck = $pdo->prepare('SELECT id, order_number, total_amount, status FROM orders WHERE user_id = ? AND submission_token = ? AND status = "awaiting_confirmation"');
         $tokenCheck->execute([$userId, $input['submission_token']]);
@@ -160,6 +135,26 @@ try {
             echo json_encode(['success' => true, 'redirect' => 'order-placed.php', 'order_number' => $existingOrder['order_number'], 'total' => $existingOrder['total_amount'], 'signed_in' => $userId !== null, 'status' => $existingOrder['status']]);
             exit;
         }
+    }
+
+    // Also check DB for very recent orders (within 1 minute) as extra guard
+    $recentCheck = $pdo->prepare('SELECT id FROM orders WHERE user_id = ? AND created_at > DATE_SUB(NOW(), INTERVAL 1 MINUTE)');
+    $recentCheck->execute([$userId]);
+    if ($recentCheck->fetch()) {
+        fail('You just placed an order very recently. Please wait before placing another.', 403);
+    }
+
+    // Set new order status to awaiting_confirmation (DB enum value) by default
+    $_SESSION['order_status'] = 'awaiting_confirmation';
+
+    // Check order expiration: only awaiting_confirmation orders can expire
+    $expiryCheck = $pdo->prepare('SELECT id, status, order_expires_at FROM orders WHERE user_id = ? AND status = "awaiting_confirmation" ORDER BY created_at DESC LIMIT 1');
+    $expiryCheck->execute([$userId]);
+    $recentExpiry = $expiryCheck->fetch();
+    if ($recentExpiry && $recentExpiry['order_expires_at'] && strtotime($recentExpiry['order_expires_at']) < time()) {
+        // Order has expired, update status to expired
+        $pdo->prepare('UPDATE orders SET status = "expired", order_expires_at = NULL WHERE id = ?')->execute([$recentExpiry['id']]);
+        fail('This order has expired and cannot be placed. A new order may be created.', 403);
     }
 
     for ($attempt = 1; ; $attempt++) {
