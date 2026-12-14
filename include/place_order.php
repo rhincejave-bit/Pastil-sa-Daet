@@ -10,14 +10,22 @@ if (empty($_SESSION['user_logged_in'])) {
     fail('Please sign in first.', 403);
 }
 
-// Require verified email before ordering
+// Require verified email before ordering (phone policy configurable via env)
+require_once __DIR__ . '/mailer.php';
+env_load(__DIR__ . '/../.env');
 require_once __DIR__ . '/../db/pastil_db.php';
 try {
-    $stmt = $pdo->prepare('SELECT email_verified FROM users WHERE id = ?');
+    $stmt = $pdo->prepare('SELECT email_verified, phone_verified FROM users WHERE id = ?');
     $stmt->execute([$_SESSION['user_id']]);
-    $verified = (bool)$stmt->fetchColumn();
-    if (!$verified) {
+    $row = $stmt->fetch();
+    if (!$row) {
+        fail('Account not found. Please sign in again.', 403);
+    }
+    if (!(int)$row['email_verified']) {
         fail('Your email must be verified before placing an order. Please verify your email first.', 403);
+    }
+    if (require_phone_verification() && !(int)$row['phone_verified']) {
+        fail('Your phone number must be verified before placing an order. Please verify your phone first.', 403);
     }
 } catch (PDOException $e) {
     error_log($e->getMessage());
@@ -38,6 +46,12 @@ function fail(string $message, int $code = 200): void {
     http_response_code($code);
     echo json_encode(['success' => false, 'message' => $message]);
     exit;
+}
+
+// Admin-configurable policy: set REQUIRE_PHONE_VERIFICATION=1 in .env to block
+// orders until the customer's phone is verified. Default is off.
+function require_phone_verification(): bool {
+    return in_array(strtolower(trim($_ENV['REQUIRE_PHONE_VERIFICATION'] ?? '')), ['1', 'true', 'yes'], true);
 }
 
 // CSRF token validation

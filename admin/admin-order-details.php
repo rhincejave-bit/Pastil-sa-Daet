@@ -194,6 +194,7 @@ $current_index = $order ? array_search($order['status'], $step_keys, true) : fal
                     <?php if (in_array($order['status'], ['new', 'preparing', 'ready'], true)): ?>
                         <form method="post" class="m-0" onsubmit="return confirm('Cancel this order?');">
                             <input type="hidden" name="action" value="cancel">
+                            <input type="hidden" name="order_id" value="<?= $id ?>">
                             <?= csrf_field() ?>
                             <button type="submit" class="btn-outline-pill btn-pill-md">Cancel order</button>
                         </form>

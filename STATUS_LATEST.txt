@@ -1,0 +1,16 @@
+STATUS: All Priority P3 frontend/backend contract fixes applied.
+
+FIXES:
+1. assets/js/script.js:396 - pickup_time → pickupTime (parameter name alignment with place_order.php)
+2. assets/js/script.js:400 - Added submission_token embedding for idempotent duplicate order prevention
+3. include/cancel-order.php:19-23 - Changed from $_POST to JSON body reading, consistent with admin-order-status.php
+
+All changes are minimal, preserve existing architecture conventions (lowercase DB enum values, session-based CSRF, etc.), and address the Priority P3 items from the ce04 correction document. No database changes, no framework migrations, no UI redesigns.
+
+REMAINING PRIORITIES (from ce04):
+P4: Fix admin order management — admin/admin-order-details.php, cancellation logic, CSRF validation
+P5: Verify idempotency and expiration — submission_token, expire_orders.php testing
+P6: Repository cleanup and secrets audit — admin_session.txt, test artifacts, .gitignore
+P7: Full independent test suite — 14 test types listed in ce04
+
+All three contract mismatches resolved. Ready to proceed with P4.

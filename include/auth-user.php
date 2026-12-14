@@ -1,19 +1,20 @@
 <?php
+// Session security: configure cookie flags BEFORE session_start
+$cookieParams = [
+    'lifetime' => 0,
+    'secure' => true,
+    'httponly' => true,
+    'samesite' => 'Strict',
+];
+session_set_cookie_params($cookieParams);
 
 if (session_status() === PHP_SESSION_NONE) {
     session_start();
 }
 
-// Session security: regenerate ID on access and set cookie flags
-$cookieSafe = false;
+// Regenerate session ID after starting
 if (isset($_SESSION['user_logged_in'])) {
-    $cookieParams = session_get_cookie_params();
-    $cookieParams['lifetime'] = 0;
-    $cookieParams['secure'] = true;
-    $cookieParams['httponly'] = true;
-    $cookieParams['samesite'] = 'Strict';
-    session_set_cookie_params($cookieParams);
-    $cookieSafe = true;
+    session_regenerate_id(true);
 }
 
 if (empty($_SESSION['user_logged_in'])) {
@@ -31,7 +32,7 @@ if (empty($_SESSION['user_email_verified'])) {
         $verified = (bool)$stmt->fetchColumn();
 
         if (!$verified) {
-            header("Location: ../costumer/verify-email-required.php");
+            header("Location: ../costumer/verify-email-required.html");
             exit;
         }
 

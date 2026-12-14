@@ -1,0 +1,169 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Verify Your Phone</title>
+    <link rel="stylesheet" href="../assets/styles/style.css">
+    <style>
+        .verify-status { font-weight: 700; margin-top: 1rem; }
+        .verify-status.ok { color: #1a7f37; }
+        .verify-status.err { color: #b3261e; }
+        .verify-actions { margin-top: 1.25rem; display: flex; gap: .75rem; flex-wrap: wrap; }
+        .verify-actions a, .verify-actions button {
+            padding: .5rem 1.1rem; border-radius: .375rem; border: 1px solid #6b4f2a;
+            background: #fff; color: #6b4f2a; text-decoration: none; cursor: pointer; font-weight: 600;
+        }
+        .verify-actions a { background: #6b4f2a; color: #fff; }
+        .otp-input {
+            margin-top: 1rem; padding: .5rem .75rem; border: 1px solid #6b4f2a; border-radius: .375rem;
+            font-size: 1.25rem; letter-spacing: .35em; width: 12ch; text-align: center;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h2>Phone verification</h2>
+        <p id="phoneIntro">Checking your phone verification status&hellip;</p>
+        <div id="otpSection" hidden>
+            <p id="otpPrompt">Enter the 6-digit code we sent to your phone.</p>
+            <input type="text" id="otpInput" class="otp-input" inputmode="numeric" autocomplete="one-time-code" maxlength="6" aria-label="6-digit verification code">
+            <div class="verify-actions">
+                <button type="button" id="verifyBtn">Verify</button>
+                <button type="button" id="requestBtn">Send code</button>
+            </div>
+        </div>
+        <p id="verifyStatus" class="verify-status" hidden></p>
+        <div id="verifiedActions" class="verify-actions" hidden>
+            <a href="menu.php">Continue to menu</a>
+        </div>
+        <p id="unavailableMsg" hidden>Phone verification isn't available right now. You can still browse the menu — the store will ask for phone verification when it's enabled.</p>
+        <div id="status"></div>
+    </div>
+
+    <script>
+        const introEl = document.getElementById('phoneIntro');
+        const otpSection = document.getElementById('otpSection');
+        const otpPrompt = document.getElementById('otpPrompt');
+        const otpInput = document.getElementById('otpInput');
+        const verifyBtn = document.getElementById('verifyBtn');
+        const requestBtn = document.getElementById('requestBtn');
+        const statusEl = document.getElementById('verifyStatus');
+        const verifiedActions = document.getElementById('verifiedActions');
+        const unavailableMsg = document.getElementById('unavailableMsg');
+
+        let smsAvailable = false;
+        let maskedPhone = '';
+
+        function show(ok, text) {
+            statusEl.textContent = text;
+            statusEl.className = 'verify-status ' + (ok ? 'ok' : 'err');
+            statusEl.hidden = false;
+        }
+
+        async function getCsrfToken() {
+            const r = await fetch('../csrf-token.php', { cache: 'no-store', credentials: 'same-origin' });
+            if (r.ok) return (await r.json()).csrf_token || '';
+            return '';
+        }
+
+        async function post(payload) {
+            let token = await getCsrfToken();
+            const send = (t) => fetch('../include/customer-auth.php', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                credentials: 'same-origin',
+                body: JSON.stringify({ ...payload, csrf_token: t })
+            });
+            let res = await send(token);
+            if (res.status === 403) {
+                token = await getCsrfToken();
+                res = await send(token);
+            }
+            return { status: res.status, data: await res.json().catch(() => ({})) };
+        }
+
+        async function requestOtp() {
+            requestBtn.disabled = true;
+            statusEl.hidden = true;
+            try {
+                const { status, data } = await post({ action: 'request-phone-otp' });
+                if (data.success) {
+                    otpPrompt.textContent = 'Enter the 6-digit code we sent to ' + (maskedPhone || 'your phone') + '.';
+                    otpSection.hidden = false;
+                    show(true, data.message || 'Code sent.');
+                    otpInput.focus();
+                } else {
+                    show(false, data.message || 'Could not send a code. Please try again shortly.');
+                }
+            } catch (e) {
+                show(false, 'Could not connect. Check that Apache and MySQL are running.');
+            }
+            requestBtn.disabled = false;
+        }
+
+        async function verifyOtp() {
+            verifyBtn.disabled = true;
+            const code = otpInput.value.replace(/\D/g, '');
+            if (code.length !== 6) {
+                show(false, 'Enter the 6-digit code from the SMS.');
+                verifyBtn.disabled = false;
+                return;
+            }
+            statusEl.hidden = true;
+            try {
+                const { status, data } = await post({ action: 'verify-phone-otp', code });
+                if (data.success) {
+                    otpSection.hidden = true;
+                    introEl.hidden = true;
+                    verifiedActions.hidden = false;
+                    show(true, 'Your phone number is verified. Thank you!');
+                } else {
+                    show(false, data.message || 'That code didn’t work. Please try again.');
+                    otpInput.select();
+                }
+            } catch (e) {
+                show(false, 'Could not connect. Check that Apache and MySQL are running.');
+            }
+            verifyBtn.disabled = false;
+        }
+
+        verifyBtn.addEventListener('click', verifyOtp);
+        requestBtn.addEventListener('click', requestOtp);
+        otpInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') verifyOtp(); });
+        otpInput.addEventListener('input', () => { otpInput.value = otpInput.value.replace(/\D/g, '').slice(0, 6); });
+
+        (async function init() {
+            try {
+                const { status, data } = await post({ action: 'phone-status' });
+                if (status === 401) {
+                    window.location.href = 'sign-in.php';
+                    return;
+                }
+                if (!data.success) {
+                    show(false, data.message || 'Could not load your verification status. Please sign in again.');
+                    return;
+                }
+                smsAvailable = !!data.sms_available;
+                maskedPhone = data.phone_masked || '';
+                if (data.phone_verified) {
+                    introEl.textContent = 'Your phone number ' + (maskedPhone || '') + ' is already verified.';
+                    verifiedActions.hidden = false;
+                    show(true, 'No further action needed.');
+                    return;
+                }
+                if (!smsAvailable) {
+                    introEl.hidden = true;
+                    unavailableMsg.hidden = false;
+                    return;
+                }
+                introEl.textContent = 'Verify your phone number ' + (maskedPhone || '') + ' to complete your account setup.';
+                otpSection.hidden = false;
+                requestBtn.textContent = 'Send code to ' + (maskedPhone || 'my phone');
+            } catch (e) {
+                show(false, 'Could not connect. Check that Apache and MySQL are running.');
+            }
+        })();
+    </script>
+</body>
+</html>

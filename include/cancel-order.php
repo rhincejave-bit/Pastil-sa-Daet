@@ -16,7 +16,20 @@ header('Content-Type: application/json');
 header('Cache-Control: no-store, no-cache, must-revalidate');
 header('Pragma: no-cache');
 
-$orderNumber = 'PD-' . ($_POST['order_number'] ?? '');
+// --- Read order ID: prefer JSON body (consistent with admin-order-status.php),
+//   fall back to form-encoded order_id for admin HTML form submissions ---
+$orderId = 0;
+$rawBody = file_get_contents('php://input');
+if ($rawBody) {
+    $body = json_decode($rawBody, true) ?? [];
+    if (isset($body['order_id'])) {
+        $orderId = (int)$body['order_id'];
+    }
+}
+if ($orderId === 0) {
+    $orderId = (int)($_POST['order_id'] ?? 0);
+}
+$orderNumber = 'PD-' . $orderId;
 
 // Verify user is logged in
 if (empty($_SESSION['user_logged_in'])) {

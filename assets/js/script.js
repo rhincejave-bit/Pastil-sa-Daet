@@ -154,7 +154,22 @@ function connectAuthForm(form, action, nextPage, extra = {}) {
         try {
             const result = await sendAuth({ ...Object.fromEntries(new FormData(form)), ...extra, action });
             if (result.success) {
+                // Registration: carry the address to the verification page so
+                // Resend can identify the account (the session is NOT signed in
+                // until the email is verified).
+                if (action === "register") {
+                    const email = (new FormData(form)).get("email") || "";
+                    window.location.href = "verify-email-required.html?email=" + encodeURIComponent(String(email));
+                    return;
+                }
                 window.location.href = nextPage;
+                return;
+            }
+            // Registration with a created account but failed mail delivery:
+            // the account exists, so still route to the verification page.
+            if (action === "register" && result.email_sent === false && result.user_id) {
+                const email = (new FormData(form)).get("email") || "";
+                window.location.href = "verify-email-required.html?email=" + encodeURIComponent(String(email)) + "&sent=0";
                 return;
             }
             status.textContent = result.message;
@@ -393,10 +408,11 @@ document.querySelector(".place-order-btn")?.addEventListener("click", async (eve
             items: cart,
             name,
             mobile,
-            pickup_time: pickupTime,
+            pickupTime: pickupTime,
             service,
             guests,
-            csrf_token: csrfToken
+            csrf_token: csrfToken,
+            submission_token: <?= json_encode($_SESSION['submission_token'] ?? '') ?>
         };
 
         let res = await fetch("../include/place_order.php", {

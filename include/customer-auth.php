@@ -42,6 +42,8 @@ if ($action === 'logout') {
 }
 
 require __DIR__ . '/../db/pastil_db.php';
+require __DIR__ . '/mailer.php';
+require_once __DIR__ . '/verification/PhoneVerificationService.php';
 
 function read_identity(string $text): ?array {
     $text = trim($text);
@@ -79,44 +81,69 @@ try {
         $stmt->execute([$email[1], $mobile[1]]);
         if ($stmt->fetch()) reply(false, 'An account already uses that email or mobile number.');
 
-        $pdo->prepare("INSERT INTO users (username, full_name, email, phone_number, password, role, email_verified)
-                       VALUES (?, ?, ?, ?, ?, 'customer', 1)")
+        $token = bin2hex(random_bytes(32));
+        $pdo->prepare("INSERT INTO users (username, full_name, email, phone_number, password, role, email_verified, verification_token, email_verification_sent_at)
+                       VALUES (?, ?, ?, ?, ?, 'customer', 0, ?, NOW())")
             ->execute([mb_substr($email[1], 0, 50), $name, $email[1], $mobile[1],
-                       password_hash($password, PASSWORD_DEFAULT)]);
-        sign_in((int)$pdo->lastInsertId(), $name);
-        reply(true, 'Account created.');
+                       password_hash($password, PASSWORD_DEFAULT), $token]);
+        $userId = (int)$pdo->lastInsertId();
+
+        $base = rtrim($_SERVER['HTTP_HOST'] ?? 'localhost', '/');
+        $verifyLink = "http://$base/Pastil%20sa%20Daet/costumer/verify-email.html?token=$token";
+
+        $mail = mail_settings();
+        $devMode = ($_ENV['MAIL_DEV_MODE'] ?? '') === '1';
+        if ($mail && $mail['username'] !== '' && $mail['password'] !== '') {
+            $sent = send_mail($mail, $email[1], 'Verify your Pastil sa Daet account',
+                "Welcome to Pastil sa Daet, $name!\n\n"
+                . "Use this link to verify your account:\n$verifyLink\n\n"
+                . "It expires in 24 hours. If you did not request this, ignore this email.");
+            if (!$sent) {
+                error_log("Verify email FAILED for user $userId. Link: $verifyLink");
+                reply(false, 'Your account was created, but the verification email could not be sent. '
+                    . 'Please use the Resend Verification option on the next page.', ['email_sent' => false, 'user_id' => $userId]);
+            }
+            reply(true, 'Account created. Please check your email to verify your address.', ['email_sent' => true, 'user_id' => $userId]);
+        }
+
+        if ($devMode) {
+            error_log("Verify link (dev mode, no SMTP configured): $verifyLink");
+            reply(true, 'Account created. Email delivery is not configured on this server; '
+                . 'a verification link was logged by the system. Contact the store for help verifying.',
+                ['email_sent' => false, 'user_id' => $userId]);
+        }
+
+        reply(false, 'Your account could not be created because email delivery is not configured. Please try again later.', [], 500);
     }
 
     if ($action === 'forgot') {
         if (!$identity || $identity[0] !== 'email') reply(false, 'Enter a valid email address.');
 
-        require __DIR__ . '/mailer.php';
         $mail     = mail_settings();
-        $is_local = in_array($_SERVER['REMOTE_ADDR'] ?? '', ['127.0.0.1', '::1'], true);
-        if (!$mail && !$is_local) reply(false, 'Password reset email is not set up yet.');
+        $is_local = ($_ENV['MAIL_DEV_MODE'] ?? '') === '1';
 
         $stmt = $pdo->prepare("SELECT id FROM users WHERE email = ? AND role = 'customer'");
         $stmt->execute([$identity[1]]);
         $user = $stmt->fetch();
 
-        $recent = $pdo->prepare('SELECT 1 FROM password_resets WHERE user_id = ? AND created_at > ?');
-        $recent->execute([$user['id'] ?? 0, date('Y-m-d H:i:s', time() - 120)]);
+        $recent = $pdo->prepare('SELECT 1 FROM password_resets WHERE user_id = ? AND created_at > NOW() - INTERVAL 120 SECOND');
+        $recent->execute([$user['id'] ?? 0]);
 
         if ($user && !$recent->fetch()) {
             $token = bin2hex(random_bytes(32));
-            $pdo->prepare('REPLACE INTO password_resets (user_id, token_hash, expires_at, created_at) VALUES (?, ?, ?, ?)')
-                ->execute([$user['id'], hash('sha256', $token),
-                           date('Y-m-d H:i:s', time() + 1800), date('Y-m-d H:i:s')]);
+            $pdo->prepare('REPLACE INTO password_resets (user_id, token_hash, expires_at) VALUES (?, ?, NOW() + INTERVAL 30 MINUTE)')
+                ->execute([$user['id'], hash('sha256', $token)]);
 
             $base = rtrim($mail['app_url'] ?? 'http://localhost/Pastil%20sa%20Daet', '/');
             $link = "$base/costumer/reset-password.html?token=$token";
 
-            if ($mail) {
-                send_mail($mail, $identity[1], 'Reset your password',
+            if ($mail && $mail['username'] !== '' && $mail['password'] !== '') {
+                $sent = send_mail($mail, $identity[1], 'Reset your password',
                     "Use this link to reset your Pastil sa Daet password:\n$link\n\n"
                     . "It expires in 30 minutes. If you did not ask for this, ignore this email.");
+                if (!$sent) error_log("Password reset email FAILED for user {$user['id']}. Link: $link");
             } else {
-                error_log("Password reset link (local testing): $link");
+                error_log("Password reset link (dev mode): $link");
             }
         }
         reply(true);
@@ -127,8 +154,8 @@ try {
         if ($password !== $field('confirmPassword')) reply(false, 'Passwords do not match.');
 
         $pdo->beginTransaction();
-        $stmt = $pdo->prepare('SELECT user_id FROM password_resets WHERE token_hash = ? AND expires_at > ? FOR UPDATE');
-        $stmt->execute([hash('sha256', $field('token')), date('Y-m-d H:i:s')]);
+        $stmt = $pdo->prepare('SELECT user_id FROM password_resets WHERE token_hash = ? AND expires_at > NOW() FOR UPDATE');
+        $stmt->execute([hash('sha256', $field('token'))]);
         $row = $stmt->fetch();
         if (!$row) {
             $pdo->rollBack();
@@ -141,28 +168,58 @@ try {
         reply(true);
     }
 
+    if ($action === 'verify-email') {
+        $token = $field('token');
+        if (!$token) reply(false, 'Missing verification token.', [], 400);
+
+        $pdo->beginTransaction();
+        // Expiry is enforced in SQL (NOW() - INTERVAL 24 HOUR) so the sent_at
+        // clock and the expiry clock can never disagree on timezone.
+        $stmt = $pdo->prepare("SELECT id, full_name FROM users WHERE verification_token = ? AND email_verified = 0 AND email_verification_sent_at > NOW() - INTERVAL 24 HOUR FOR UPDATE");
+        $stmt->execute([$token]);
+        $user = $stmt->fetch();
+
+        if (!$user) {
+            $pdo->rollBack();
+            // Distinguish expired from invalid without leaking which tokens exist.
+            $stmt = $pdo->prepare("SELECT COUNT(*) FROM users WHERE verification_token = ? AND email_verified = 0");
+            $stmt->execute([$token]);
+            if ((int)$stmt->fetchColumn() > 0) {
+                reply(false, 'Verification link has expired. Request a new one.', [], 400);
+            }
+            reply(false, 'Invalid or already verified token.', [], 400);
+        }
+
+        $pdo->prepare('UPDATE users SET email_verified = 1, verification_token = NULL, email_verification_sent_at = NULL WHERE id = ?')
+            ->execute([$user['id']]);
+        $pdo->prepare('DELETE FROM password_resets WHERE user_id = ?')->execute([$user['id']]); // cleanup
+        $pdo->commit();
+
+        sign_in((int)$user['id'], $user['full_name']);
+        reply(true, 'Email verified. You are now logged in.');
+    }
+
     if ($action === 'login') {
         // Rate limiting: track failed attempts per identity
         $ip = $_SERVER['REMOTE_ADDR'] ?? 'unknown';
         $identityKey = $identity ? $identity[1] : 'unknown';
-        $now = date('Y-m-d H:i:s');
 
-        // Count failures for this identity+IP in last 10 minutes
+        // Count failures for this identity+IP in last 10 minutes (SQL-side clock)
         $stmt = $pdo->prepare(
             'SELECT COUNT(*) as cnt FROM admin_audit_log
-             WHERE user_type = ? AND user_id = ? AND created_at > ? AND metadata LIKE ?'
+             WHERE user_type = ? AND user_id = ? AND created_at > NOW() - INTERVAL 10 MINUTE AND metadata LIKE ?'
         );
         $likePattern = "%identity:%$identityKey%";
-        $stmt->execute([$ip, $identityKey, $now, $likePattern]);
+        $stmt->execute([$ip, $identityKey, $likePattern]);
         $failCount = (int)$stmt->fetch()['cnt'];
 
         // Also count from the same IP in last 10 minutes (broader guard)
         $ipStmt = $pdo->prepare(
             'SELECT COUNT(*) as cnt FROM admin_audit_log
-             WHERE user_type = ? AND user_id = ? AND created_at > ? AND metadata LIKE ?'
+             WHERE user_type = ? AND user_id = ? AND created_at > NOW() - INTERVAL 10 MINUTE AND metadata LIKE ?'
         );
         $ipLikePattern = "%ip:%$ip%";
-        $ipStmt->execute([$ip, $ip, $now, $ipLikePattern]);
+        $ipStmt->execute([$ip, $ip, $ipLikePattern]);
         $ipFailCount = (int)$ipStmt->fetch()['cnt'];
 
         // If too many failures from this IP, short cooldown
@@ -190,8 +247,8 @@ try {
 
         if (!$user || !password_verify($password, $user['password'])) {
             // Log failed attempt
-            $pdo->prepare('INSERT INTO admin_audit_log (user_type, user_id, action, metadata, created_at) VALUES (?, ?, ?, ?, ?)')
-                ->execute(['admin', $identityKey ?? 0, 'login_failed', 'identity:' . ($identityKey ?? ''), $now]);
+            $pdo->prepare('INSERT INTO admin_audit_log (user_type, user_id, action, metadata) VALUES (?, ?, ?, ?)')
+                ->execute(['admin', $identityKey ?? 0, 'login_failed', 'identity:' . ($identityKey ?? '')]);
             $message = 'Wrong email/mobile number or password.';
             if ($cooldownSeconds > 0) {
                 $message .= ' Please wait ' . $cooldownSeconds . ' seconds before trying again.';
@@ -200,11 +257,115 @@ try {
         }
 
         // Log successful login
-        $pdo->prepare('INSERT INTO admin_audit_log (user_type, user_id, action, metadata, created_at) VALUES (?, ?, ?, ?, ?)')
-            ->execute(['admin', ($user['id'] ?? 0), 'login_success', 'identity:' . ($identityKey ?? ''), $now]);
+        $pdo->prepare('INSERT INTO admin_audit_log (user_type, user_id, action, metadata) VALUES (?, ?, ?, ?)')
+            ->execute(['admin', ($user['id'] ?? 0), 'login_success', 'identity:' . ($identityKey ?? '')]);
 
         sign_in((int)$user['id'], $user['full_name']);
         reply(true, 'Signed in.');
+    }
+
+    if ($action === 'resend-verification') {
+        // Prefer the signed-in session; fall back to an explicit identifier
+        $identityKey = $field('identityKey');
+        if (!$identityKey && empty($_SESSION['user_id'])) {
+            reply(false, 'Missing identifier.', [], 400);
+        }
+
+        if (!empty($_SESSION['user_id'])) {
+            $stmt = $pdo->prepare("SELECT id, email, verification_token, email_verified, email_verification_sent_at FROM users WHERE id = ?");
+            $stmt->execute([(int)$_SESSION['user_id']]);
+            $user = $stmt->fetch();
+            if (!$user) {
+                reply(false, 'No account found for this session. Sign in and try again.', [], 404);
+            }
+        } else {
+            // Unauthenticated resend: only accept a well-formed email and reply
+            // generically so the endpoint can't be used to discover which
+            // emails have accounts.
+            if (!filter_var($identityKey, FILTER_VALIDATE_EMAIL)) {
+                reply(false, 'Enter a valid email address to resend the verification link.');
+            }
+            $stmt = $pdo->prepare("SELECT id, email, verification_token, email_verified, email_verification_sent_at FROM users WHERE email = ? AND role = 'customer'");
+            $stmt->execute([strtolower($identityKey)]);
+            $user = $stmt->fetch();
+            if (!$user || $user['email_verified'] === 1) {
+                reply(true, 'If that address needs verification, a new link has been sent.');
+            }
+        }
+
+        if ($user['email_verified'] == 1) {
+            reply(false, 'This account is already verified.', [], 400);
+        }
+
+        // Only resend if no recent resend (rate limit 60 seconds). Compared in
+        // SQL so the write (NOW()) and read use the same clock.
+        $recent = $pdo->prepare('SELECT 1 FROM verification_resends WHERE user_id = ? AND created_at > NOW() - INTERVAL 60 SECOND');
+        $recent->execute([$user['id']]);
+        if ($recent->fetch()) {
+            reply(false, 'Please wait 60 seconds before requesting another verification email.', [], 429);
+        }
+
+        // Generate new token and update user (refresh the 24h expiry clock too)
+        $token = bin2hex(random_bytes(32));
+        $pdo->prepare("UPDATE users SET verification_token = ?, email_verification_sent_at = NOW() WHERE id = ?")
+            ->execute([$token, $user['id']]);
+        // Record this resend
+        $pdo->prepare('INSERT INTO verification_resends (user_id, created_at) VALUES (?, NOW())')
+            ->execute([$user['id']]);
+
+        $base = rtrim($_SERVER['HTTP_HOST'] ?? 'localhost', '/');
+        $verifyLink = "http://$base/Pastil%20sa%20Daet/costumer/verify-email.html?token=$token";
+
+        $mail = mail_settings();
+        $devMode = ($_ENV['MAIL_DEV_MODE'] ?? '') === '1';
+        if ($mail && $mail['username'] !== '' && $mail['password'] !== '') {
+            $sent = send_mail($mail, $user['email'], 'Verify your Pastil sa Daet account',
+                "Use this link to verify your account:\n$verifyLink\n\n"
+                . "It expires in 24 hours. If you did not request this, ignore this email.");
+            if (!$sent) {
+                error_log("Resend verify email FAILED for user {$user['id']}. Link: $verifyLink");
+                reply(false, 'The verification email could not be sent right now. Please try again in a minute.', [], 502);
+            }
+            reply(true, 'A new verification link has been sent to your email address.');
+        }
+
+        if ($devMode) {
+            error_log("Resend verify link (dev mode, no SMTP configured): $verifyLink");
+            reply(true, 'A new verification link was generated and logged by the system (email delivery is not configured).');
+        }
+
+        reply(false, 'The verification email could not be sent right now. Please try again later.', [], 502);
+    }
+
+    if ($action === 'request-phone-otp') {
+        if (empty($_SESSION['user_id'])) reply(false, 'Sign in first.', [], 401);
+        $svc = new PhoneVerificationService($pdo);
+        [$ok, $message] = $svc->request_otp((int)$_SESSION['user_id']);
+        // Never report success when the SMS was not sent (ce04 P4)
+        reply($ok, $message, [], $ok ? 200 : 429);
+    }
+
+    if ($action === 'verify-phone-otp') {
+        if (empty($_SESSION['user_id'])) reply(false, 'Sign in first.', [], 401);
+        $svc = new PhoneVerificationService($pdo);
+        [$ok, $message] = $svc->verify_otp((int)$_SESSION['user_id'], $field('code'));
+        reply($ok, $message, [], $ok ? 200 : 400);
+    }
+
+    if ($action === 'phone-status') {
+        if (empty($_SESSION['user_id'])) reply(false, 'Sign in first.', [], 401);
+        $stmt = $pdo->prepare('SELECT phone_verified, phone_number FROM users WHERE id = ?');
+        $stmt->execute([(int)$_SESSION['user_id']]);
+        $row = $stmt->fetch();
+        if (!$row) reply(false, 'Account not found.', [], 404);
+        $svc = new PhoneVerificationService($pdo);
+        reply(true, '', [
+            'phone_verified' => (int)$row['phone_verified'] === 1,
+            // Masked: only enough for the user to recognise their own number
+            'phone_masked' => $row['phone_number'] === '' ? ''
+                : substr($row['phone_number'], 0, 2) . '****' . substr($row['phone_number'], -3),
+            'sms_available' => $svc->smsConfigured(),
+        ]);
     }
 
     reply(false, 'Invalid request.', [], 400);

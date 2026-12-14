@@ -1,0 +1,82 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Verification Required</title>
+    <link rel="stylesheet" href="../assets/styles/style.css">
+    <style>
+        .verify-status { font-weight: 700; margin-top: 1rem; }
+        .verify-status.ok { color: #1a7f37; }
+        .verify-status.err { color: #b3261e; }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h2>Email verification required</h2>
+        <p>Please verify your email address before continuing.</p>
+        <p id="destLine">We've sent a verification link to the email address on your account. Check your spam folder if you don't see it.</p>
+        <button type="button" id="resendBtn">Resend Verification</button>
+        <p id="verifyStatus" class="verify-status" hidden></p>
+        <p><a href="sign-in.php">Back to sign in</a></p>
+        <div id="status"></div>
+    </div>
+
+    <script>
+        const statusEl = document.getElementById('verifyStatus');
+        const resendBtn = document.getElementById('resendBtn');
+        const destLine = document.getElementById('destLine');
+
+        // Registration redirects here with ?email= (the address just used);
+        // a signed-in user arriving from auth-user.php needs no identifier.
+        const params = new URLSearchParams(window.location.search);
+        const emailParam = (params.get('email') || '').trim();
+        if (emailParam && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(emailParam)) {
+            const masked = emailParam.replace(/^(.).*(@.*)$/, (_, a, b) => a + '***' + b);
+            const sent = params.get('sent') !== '0';
+            destLine.textContent = sent
+                ? "We've sent a verification link to " + masked + ". Check your spam folder if you don't see it."
+                : "Your account was created, but the first email could not be sent. Use Resend below to try again — it will go to " + masked + ".";
+        }
+
+        async function getCsrfToken() {
+            const r = await fetch('../csrf-token.php', { cache: 'no-store', credentials: 'same-origin' });
+            if (r.ok) return (await r.json()).csrf_token || '';
+            return '';
+        }
+
+        async function resendVerification() {
+            statusEl.hidden = true;
+            resendBtn.disabled = true;
+            try {
+                let token = await getCsrfToken();
+                const post = (t) => fetch('../include/customer-auth.php', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    credentials: 'same-origin',
+                    body: JSON.stringify({
+                        action: 'resend-verification',
+                        csrf_token: t,
+                        ...(emailParam ? { identityKey: emailParam } : {})
+                    })
+                });
+                let res = await post(token);
+                if (res.status === 403) {
+                    token = await getCsrfToken();
+                    res = await post(token);
+                }
+                const d = await res.json();
+                statusEl.textContent = d.message || (d.success ? 'A new verification link has been sent.' : 'Could not resend the email.');
+                statusEl.className = 'verify-status ' + (d.success ? 'ok' : 'err');
+            } catch (e) {
+                statusEl.textContent = 'Could not connect. Check that Apache and MySQL are running.';
+                statusEl.className = 'verify-status err';
+            }
+            statusEl.hidden = false;
+            resendBtn.disabled = false;
+        }
+
+        resendBtn.addEventListener('click', resendVerification);
+    </script>
+</body>
+</html>

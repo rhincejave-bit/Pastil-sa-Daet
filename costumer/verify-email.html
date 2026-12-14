@@ -1,0 +1,112 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Verify Your Email</title>
+    <link rel="stylesheet" href="../assets/styles/style.css">
+    <style>
+        .verify-status { font-weight: 700; margin-top: 1rem; }
+        .verify-status.ok { color: #1a7f37; }
+        .verify-status.err { color: #b3261e; }
+        .verify-actions { margin-top: 1.25rem; display: flex; gap: .75rem; flex-wrap: wrap; }
+        .verify-actions a, .verify-actions button {
+            padding: .5rem 1.1rem; border-radius: .375rem; border: 1px solid #6b4f2a;
+            background: #fff; color: #6b4f2a; text-decoration: none; cursor: pointer; font-weight: 600;
+        }
+        .verify-actions a { background: #6b4f2a; color: #fff; }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h2>Email verification</h2>
+        <p id="verifyMessage">Verifying your email address&hellip;</p>
+        <p id="verifyStatus" class="verify-status" hidden></p>
+        <div id="verifyActions" class="verify-actions" hidden>
+            <a href="sign-in.php">Go to sign in</a>
+            <button type="button" id="resendBtn" hidden>Resend verification email</button>
+        </div>
+        <div id="status"></div>
+    </div>
+
+    <script>
+        const messageEl = document.getElementById('verifyMessage');
+        const statusEl = document.getElementById('verifyStatus');
+        const actionsEl = document.getElementById('verifyActions');
+        const resendBtn = document.getElementById('resendBtn');
+
+        function show(ok, text, withResend) {
+            messageEl.hidden = true;
+            statusEl.textContent = text;
+            statusEl.className = 'verify-status ' + (ok ? 'ok' : 'err');
+            statusEl.hidden = false;
+            actionsEl.hidden = false;
+            resendBtn.hidden = !withResend;
+        }
+
+        async function getCsrfToken() {
+            const r = await fetch('../csrf-token.php', { cache: 'no-store', credentials: 'same-origin' });
+            if (r.ok) return (await r.json()).csrf_token || '';
+            return '';
+        }
+
+        async function resend() {
+            resendBtn.disabled = true;
+            statusEl.textContent = 'Requesting a new verification email…';
+            try {
+                let token = await getCsrfToken();
+                let res = await fetch('../include/customer-auth.php', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    credentials: 'same-origin',
+                    body: JSON.stringify({ action: 'resend-verification', csrf_token: token })
+                });
+                if (res.status === 403) {
+                    token = await getCsrfToken();
+                    res = await fetch('../include/customer-auth.php', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        credentials: 'same-origin',
+                        body: JSON.stringify({ action: 'resend-verification', csrf_token: token })
+                    });
+                }
+                const d = await res.json();
+                show(d.success, d.message || 'Could not resend the email.', d.success);
+                if (d.success) resendBtn.hidden = true;
+            } catch (e) {
+                show(false, 'Could not connect. Check that Apache and MySQL are running.', true);
+            }
+            resendBtn.disabled = false;
+        }
+
+        resendBtn.addEventListener('click', resend);
+
+        (async function verify() {
+            const token = new URLSearchParams(window.location.search).get('token') || '';
+            if (!token) {
+                show(false, 'This verification link is missing its token. Open the link from your email, or resend the verification email below.', true);
+                return;
+            }
+            try {
+                let csrf = await getCsrfToken();
+                const post = (t) => fetch('../include/customer-auth.php', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    credentials: 'same-origin',
+                    body: JSON.stringify({ action: 'verify-email', token, csrf_token: t })
+                });
+                let res = await post(csrf);
+                if (res.status === 403) {
+                    csrf = await getCsrfToken();
+                    res = await post(csrf);
+                }
+                const d = await res.json();
+                show(d.success, d.message || (d.success ? 'Email verified.' : 'Verification failed.'), !d.success);
+                if (d.success) window.setTimeout(() => { window.location.href = 'verify-phone.html'; }, 2500);
+            } catch (e) {
+                show(false, 'Could not connect. Check that Apache and MySQL are running.', false);
+            }
+        })();
+    </script>
+</body>
+</html>
