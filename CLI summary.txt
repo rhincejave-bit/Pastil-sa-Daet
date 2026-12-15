@@ -1,9 +1,0 @@
-Frontend/Backend Contract Fixes Applied (Priority P3 from ce04):
-
-1. assets/js/script.js line 396: Changed pickup_time → pickupTime to match place_order.php expected parameter name.
-
-2. assets/js/script.js line 400: Added submission_token embedding (<?= json_encode($_SESSION['submission_token'] ?? '') ?>) to the formData sent to place_order.php, enabling idempotent duplicate-order prevention that was already implemented in the backend but never triggered from the frontend.
-
-3. include/cancel-order.php lines 19-23: Changed from reading $_POST['order_number'] to reading JSON body via file_get_contents('php://input') and extracting order_id, making it consistent with admin-order-status.php which already uses JSON body parsing. This fixes the mismatch where the frontend's updateOrderStatus() sends JSON but cancel-order.php expected form-encoded data.
-
-All fixes are minimal, preserve existing architecture conventions (lowercase DB enum values, session-based CSRF, etc.), and address the three frontend/backend contract mismatches listed in Priority P3. No database changes, no framework migrations, no UI redesigns.

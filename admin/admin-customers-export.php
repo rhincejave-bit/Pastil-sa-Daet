@@ -12,7 +12,7 @@ $sql = "SELECT 'Registered' AS type,
             u.email AS email,
             u.phone_number AS phone,
             COUNT(o.id) AS total_orders,
-            COALESCE(SUM(CASE WHEN o.status <> 'cancelled' THEN o.total_amount END), 0) AS total_spent,
+            COALESCE(SUM(CASE WHEN o.status NOT IN ('customer_cancelled') THEN o.total_amount END), 0) AS total_spent,
             COALESCE((SELECT MAX(v.visited_at) FROM visits v WHERE v.user_id = u.id),
                         MAX(o.created_at)) AS last_seen,
             u.created_at AS joined
@@ -28,7 +28,7 @@ $sql = "SELECT 'Registered' AS type,
             NULL AS email,
             o.customer_phone AS phone,
             COUNT(*) AS total_orders,
-            COALESCE(SUM(CASE WHEN o.status <> 'cancelled' THEN o.total_amount END), 0) AS total_spent,
+            COALESCE(SUM(CASE WHEN o.status NOT IN ('customer_cancelled') THEN o.total_amount END), 0) AS total_spent,
             MAX(o.created_at) AS last_seen,
             MIN(o.created_at) AS joined
         FROM orders o

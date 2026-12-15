@@ -340,7 +340,7 @@ try {
         if (empty($_SESSION['user_id'])) reply(false, 'Sign in first.', [], 401);
         $svc = new PhoneVerificationService($pdo);
         [$ok, $message] = $svc->request_otp((int)$_SESSION['user_id']);
-        // Never report success when the SMS was not sent (ce04 P4)
+        // Never report success when the SMS was not sent
         reply($ok, $message, [], $ok ? 200 : 429);
     }
 

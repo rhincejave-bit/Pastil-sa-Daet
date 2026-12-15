@@ -66,7 +66,6 @@ $badge_class = [
     'customer_cancelled' => 'status-cancelled',
     'expired' => 'status-red',
     'no_show' => 'status-grey',
-    'cancelled' => 'status-cancelled',
 ];
 
 $id = filter_input(INPUT_GET, 'id', FILTER_VALIDATE_INT);
@@ -100,8 +99,8 @@ if ($order && $_SERVER['REQUEST_METHOD'] === 'POST') {
 
     if ($action === 'advance' && isset($next_status[$current])) {
         $new = $next_status[$current];
-    } elseif ($action === 'cancel' && in_array($current, ['new', 'preparing', 'ready'], true)) {
-        $new = 'cancelled';
+    } elseif ($action === 'cancel' && in_array($current, ['new', 'awaiting_confirmation', 'confirmed'], true)) {
+        $new = 'customer_cancelled';
     }
 
     if ($new !== null) {
@@ -191,7 +190,7 @@ $current_index = $order ? array_search($order['status'], $step_keys, true) : fal
                 </span>
 
                 <div class="ms-auto d-flex flex-wrap gap-2">
-                    <?php if (in_array($order['status'], ['new', 'preparing', 'ready'], true)): ?>
+                    <?php if (in_array($order['status'], ['new', 'awaiting_confirmation', 'confirmed'], true)): ?>
                         <form method="post" class="m-0" onsubmit="return confirm('Cancel this order?');">
                             <input type="hidden" name="action" value="cancel">
                             <input type="hidden" name="order_id" value="<?= $id ?>">
@@ -274,7 +273,7 @@ $current_index = $order ? array_search($order['status'], $step_keys, true) : fal
                                 <?php endforeach; ?>
                             </div>
 
-                            <?php if ($order['status'] === 'cancelled'): ?>
+                            <?php if ($order['status'] === 'customer_cancelled'): ?>
                                 <p class="text-muted small mt-3 mb-0">This order was cancelled.</p>
                             <?php endif; ?>
                         </div>

@@ -99,7 +99,7 @@
                         <article class="card">
                             <div class="card-body p-3 p-md-4">
                                 <h2 class="h5 fw-bold mb-3">Order progress</h2>
-                                <?php if ($status === 'cancelled'): ?>
+                                <?php if (in_array($status, ['customer_cancelled', 'cancelled'], true)): ?>
                                     <p class="mb-0">This order was cancelled. If you think this is a mistake, please <a href="contact.php" class="text-danger text-decoration-underline">contact us</a>.</p>
                                 <?php else: ?>
                                 <div class="d-grid gap-2" aria-label="Order progress steps">
