@@ -3,7 +3,12 @@
     session_start();
     } 
 
-    require __DIR__ . '/../db/pastil_db.php';   
+    require __DIR__ . '/../db/pastil_db.php';
+
+    // Submission token for idempotent checkout — initialized before render, read by script.js
+    if (empty($_SESSION['submission_token'])) {
+        $_SESSION['submission_token'] = bin2hex(random_bytes(32));
+    }
 
     $categories = $pdo->query('SELECT id, name FROM categories ORDER BY display_order, id')->fetchAll();
 
@@ -230,6 +235,8 @@
             </div>
         </section>
     </main>
+
+    <script type="application/json" id="order-config"><?= json_encode(['submission_token' => $_SESSION['submission_token'] ?? ''], JSON_HEX_TAG | JSON_HEX_AMP) ?></script>
 
     <?php if ($reorder): ?>
         <script type="application/json" id="reorder-data"><?= json_encode($reorder, JSON_HEX_TAG | JSON_HEX_AMP) ?></script>

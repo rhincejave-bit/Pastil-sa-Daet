@@ -3,3 +3,6 @@ config/mail.php
 config/admin.php
 .env
 maillog/
+cookiejar.txt
+admin_session.txt
+*.zip

@@ -131,7 +131,7 @@ try {
 
         if ($user && !$recent->fetch()) {
             $token = bin2hex(random_bytes(32));
-            $pdo->prepare('REPLACE INTO password_resets (user_id, token_hash, expires_at) VALUES (?, ?, NOW() + INTERVAL 30 MINUTE)')
+            $pdo->prepare('REPLACE INTO password_resets (user_id, token_hash, expires_at, created_at) VALUES (?, ?, NOW() + INTERVAL 30 MINUTE, NOW())')
                 ->execute([$user['id'], hash('sha256', $token)]);
 
             $base = rtrim($mail['app_url'] ?? 'http://localhost/Pastil%20sa%20Daet', '/');
@@ -200,26 +200,25 @@ try {
     }
 
     if ($action === 'login') {
-        // Rate limiting: track failed attempts per identity
+        // Rate limiting: identity in metadata, IP in ip_address — user_id
+        // stays an integer (never an email address or phone number).
         $ip = $_SERVER['REMOTE_ADDR'] ?? 'unknown';
         $identityKey = $identity ? $identity[1] : 'unknown';
 
-        // Count failures for this identity+IP in last 10 minutes (SQL-side clock)
+        // Count failures for this identity in last 10 minutes (SQL-side clock)
         $stmt = $pdo->prepare(
-            'SELECT COUNT(*) as cnt FROM admin_audit_log
-             WHERE user_type = ? AND user_id = ? AND created_at > NOW() - INTERVAL 10 MINUTE AND metadata LIKE ?'
+            "SELECT COUNT(*) as cnt FROM admin_audit_log
+             WHERE action = 'login_failed' AND metadata = ? AND created_at > NOW() - INTERVAL 10 MINUTE"
         );
-        $likePattern = "%identity:%$identityKey%";
-        $stmt->execute([$ip, $identityKey, $likePattern]);
+        $stmt->execute(['identity:' . $identityKey]);
         $failCount = (int)$stmt->fetch()['cnt'];
 
         // Also count from the same IP in last 10 minutes (broader guard)
         $ipStmt = $pdo->prepare(
-            'SELECT COUNT(*) as cnt FROM admin_audit_log
-             WHERE user_type = ? AND user_id = ? AND created_at > NOW() - INTERVAL 10 MINUTE AND metadata LIKE ?'
+            "SELECT COUNT(*) as cnt FROM admin_audit_log
+             WHERE action = 'login_failed' AND ip_address = ? AND created_at > NOW() - INTERVAL 10 MINUTE"
         );
-        $ipLikePattern = "%ip:%$ip%";
-        $ipStmt->execute([$ip, $ip, $ipLikePattern]);
+        $ipStmt->execute([$ip]);
         $ipFailCount = (int)$ipStmt->fetch()['cnt'];
 
         // If too many failures from this IP, short cooldown
@@ -246,19 +245,19 @@ try {
         }
 
         if (!$user || !password_verify($password, $user['password'])) {
-            // Log failed attempt
-            $pdo->prepare('INSERT INTO admin_audit_log (user_type, user_id, action, metadata) VALUES (?, ?, ?, ?)')
-                ->execute(['admin', $identityKey ?? 0, 'login_failed', 'identity:' . ($identityKey ?? '')]);
+            // Log failed attempt (user_id 0 = no matching account)
+            $pdo->prepare('INSERT INTO admin_audit_log (user_type, user_id, action, metadata, ip_address) VALUES (?, ?, ?, ?, ?)')
+                ->execute(['customer', 0, 'login_failed', 'identity:' . $identityKey, $ip]);
             $message = 'Wrong email/mobile number or password.';
             if ($cooldownSeconds > 0) {
                 $message .= ' Please wait ' . $cooldownSeconds . ' seconds before trying again.';
             }
-            reply(false, $message, [], 429);
+            reply(false, $message, [], 401);
         }
 
         // Log successful login
-        $pdo->prepare('INSERT INTO admin_audit_log (user_type, user_id, action, metadata) VALUES (?, ?, ?, ?)')
-            ->execute(['admin', ($user['id'] ?? 0), 'login_success', 'identity:' . ($identityKey ?? '')]);
+        $pdo->prepare('INSERT INTO admin_audit_log (user_type, user_id, action, metadata, ip_address) VALUES (?, ?, ?, ?, ?)')
+            ->execute(['customer', (int)$user['id'], 'login_success', 'identity:' . $identityKey, $ip]);
 
         sign_in((int)$user['id'], $user['full_name']);
         reply(true, 'Signed in.');

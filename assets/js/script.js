@@ -339,6 +339,8 @@ if (orderBar && orderPanel && "IntersectionObserver" in window) {
 }
 
 // Order again
+const orderConfigEl = document.querySelector("#order-config");
+const orderConfig = orderConfigEl ? JSON.parse(orderConfigEl.textContent) : {};
 const reorderData = document.querySelector("#reorder-data");
 
 if (reorderData) {
@@ -412,7 +414,7 @@ document.querySelector(".place-order-btn")?.addEventListener("click", async (eve
             service,
             guests,
             csrf_token: csrfToken,
-            submission_token: <?= json_encode($_SESSION['submission_token'] ?? '') ?>
+            submission_token: orderConfig.submission_token || ''
         };
 
         let res = await fetch("../include/place_order.php", {

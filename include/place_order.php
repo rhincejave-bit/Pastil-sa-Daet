@@ -69,6 +69,8 @@ if ($sessionCsrf === '' || !hash_equals($sessionCsrf, $csrfToken)) {
     fail('Invalid or missing CSRF token. Refresh the page and try again.', 403);
 }
 
+$submissionToken = is_string($input['submission_token'] ?? null) ? $input['submission_token'] : '';
+
 $text = fn(string $key): string => is_string($input[$key] ?? null) ? trim($input[$key]) : '';
 
 $name       = $text('name');
@@ -135,12 +137,15 @@ try {
         $userId = $stmt->fetchColumn() ?: null;
     }
 
-    // Prevent duplicate submissions via submission_token (idempotent checkout)
-    // If user submits with an existing awaiting_confirmation submission_token,
-    // return the existing order instead of creating a duplicate
-    if (!empty($input['submission_token'] ?? null)) {
+    // The browser may only submit the token this session was issued. A token
+    // that no longer matches the session is either a genuine double-click
+    // replay (return the original order) or a stale page (reject).
+    $sessionToken = $_SESSION['submission_token'] ?? '';
+    $tokenOk = $sessionToken !== '' && $submissionToken !== ''
+        && hash_equals($sessionToken, $submissionToken);
+    if (!$tokenOk) {
         $tokenCheck = $pdo->prepare('SELECT id, order_number, total_amount, status FROM orders WHERE user_id = ? AND submission_token = ? AND status = "awaiting_confirmation"');
-        $tokenCheck->execute([$userId, $input['submission_token']]);
+        $tokenCheck->execute([$userId, $submissionToken]);
         $existingOrder = $tokenCheck->fetch();
         if ($existingOrder) {
             // Return existing order instead of creating duplicate
@@ -149,6 +154,7 @@ try {
             echo json_encode(['success' => true, 'redirect' => 'order-placed.php', 'order_number' => $existingOrder['order_number'], 'total' => $existingOrder['total_amount'], 'signed_in' => $userId !== null, 'status' => $existingOrder['status']]);
             exit;
         }
+        fail('Your order session expired. Refresh the page and try again.', 409);
     }
 
     // Also check DB for very recent orders (within 1 minute) as extra guard
@@ -178,9 +184,13 @@ try {
             $last = (int)$pdo->query("SELECT MAX(CAST(SUBSTRING(order_number, 4) AS UNSIGNED)) FROM orders")->fetchColumn();
             $orderNumber = 'PD-' . ($last ? $last + 1 : 1048);
 
+            // Schedule automatic expiry for unconfirmed orders (24 hours from
+            // creation) BEFORE the insert so the row is persisted complete.
+            $orderExpiresAt = date('Y-m-d H:i:s', strtotime('+24 hours'));
+
             $pdo->prepare('INSERT INTO orders (order_number, user_id, customer_name, customer_phone, service_type, pickup_time, total_amount, submission_token, order_expires_at)
                            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
-                ->execute([$orderNumber, $userId, $name, $mobile, $service, $pickupTime, $total, $_SESSION['submission_token'], $_SESSION['order_expires_at'] ?? null]);
+                ->execute([$orderNumber, $userId, $name, $mobile, $service, $pickupTime, $total, $submissionToken, $orderExpiresAt]);
             $orderId = (int)$pdo->lastInsertId();
 
             $stmt = $pdo->prepare('INSERT INTO order_items (order_id, product_id, item_name, quantity, unit_price, subtotal)
@@ -188,6 +198,10 @@ try {
             foreach ($lines as $line) {
                 $stmt->execute(array_merge([$orderId], $line));
             }
+
+            // Rotate the token on success: the next order must carry a fresh
+            // token, and the UNIQUE key rejects replay of this one.
+            $_SESSION['submission_token'] = bin2hex(random_bytes(32));
 
             $pdo->commit();
             break;
@@ -204,13 +218,6 @@ try {
     // Unconfirmed orders must never enter preparation — they stay awaiting_confirmation
     // until an admin explicitly confirms them
     $_SESSION['order_status'] = 'awaiting_confirmation';
-
-    // Schedule automatic expiry for unconfirmed orders (24 hours from creation)
-    $orderExpiresAt = date('Y-m-d H:i:s', strtotime('+24 hours'));
-    $_SESSION['order_expires_at'] = $orderExpiresAt;
-
-    // Persist the scheduled expiry on the order we just created
-    $pdo->prepare('UPDATE orders SET order_expires_at = ? WHERE id = ?')->execute([$orderExpiresAt, $orderId]);
 
     echo json_encode(['success' => true, 'redirect' => 'order-placed.php', 'order_number' => $orderNumber, 'total' => $total, 'signed_in' => $userId !== null, 'status' => 'awaiting_confirmation']);
 } catch (PDOException $e) {
