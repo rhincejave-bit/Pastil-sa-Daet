@@ -6,3 +6,4 @@ maillog/
 cookiejar.txt
 admin_session.txt
 *.zip
+.claude/
